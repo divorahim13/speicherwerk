@@ -3,9 +3,11 @@
 import json
 import logging
 import threading
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -44,6 +46,31 @@ def _heartbeat(workspace: str, run_id: str, attempt: int, stop: threading.Event)
         except SQLAlchemyError:
             log.exception("private worker lease renewal failed")
             return
+
+
+def format_run_payload(values: Sequence[Any], outcome: Any) -> dict[str, Any] | None:
+    """Build the canonical JSON result payload for completed optimization runs."""
+    if not (outcome.report and outcome.dispatch):
+        return None
+    return {
+        "margin_eur": str(outcome.report.margin_eur),
+        "sales_eur": str(outcome.report.sales_eur),
+        "purchase_eur": str(outcome.report.purchase_eur),
+        "degradation_eur": str(outcome.report.degradation_eur),
+        "solver_version": outcome.solver_version,
+        "gap": outcome.gap,
+        "intervals": [
+            {
+                "time": value.start_utc.isoformat(),
+                **{key: str(value_) for key, value_ in asdict(item).items()},
+                "charge_kw": str(action.charge_kw),
+                "discharge_kw": str(action.discharge_kw),
+            }
+            for value, item, action in zip(
+                values, outcome.report.intervals, outcome.dispatch, strict=True
+            )
+        ],
+    }
 
 
 def private_work_once() -> bool:
@@ -110,27 +137,7 @@ def private_work_once() -> bool:
         outcome = {"milp": optimize, "idle": idle, "rule_based": rule_based}[strategy](
             battery, prices
         )
-        payload = None
-        if outcome.report and outcome.dispatch:
-            payload = {
-                "margin_eur": str(outcome.report.margin_eur),
-                "sales_eur": str(outcome.report.sales_eur),
-                "purchase_eur": str(outcome.report.purchase_eur),
-                "degradation_eur": str(outcome.report.degradation_eur),
-                "solver_version": outcome.solver_version,
-                "gap": outcome.gap,
-                "intervals": [
-                    {
-                        "time": value.start_utc.isoformat(),
-                        **{key: str(value_) for key, value_ in asdict(item).items()},
-                        "charge_kw": str(action.charge_kw),
-                        "discharge_kw": str(action.discharge_kw),
-                    }
-                    for value, item, action in zip(
-                        values, outcome.report.intervals, outcome.dispatch, strict=True
-                    )
-                ],
-            }
+        payload = format_run_payload(values, outcome)
         status = {"limit_reached": "timed_out"}.get(outcome.status, outcome.status)
         message = outcome.message
     except OSError as exc:

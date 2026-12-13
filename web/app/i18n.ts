@@ -146,9 +146,13 @@ export const COPY = {
     wsOrgOverline: "01 / ORGANISATION",
     wsOrgTitle: "Arbeitsbereich wählen",
     wsOrgLabel: "Arbeitsbereich",
-    wsAutoCreated: "Persönlicher Arbeitsbereich wurde automatisch eingerichtet.",
+    wsAutoCreated:
+      "Fertiges Demo-Workspace mit Beispieldaten wurde eingerichtet. Unter ‚Organisation & Team‘ können Sie jederzeit eigene Workspaces anlegen.",
+    wsModeHint:
+      "Zwei Optionen: Testen Sie direkt im vorbereiteten Demo-Workspace oder legen Sie unter ‚Organisation & Team‘ Ihren eigenen Arbeitsbereich an.",
     wsTeamShow: "Organisation & Team verwalten ▾",
     wsTeamHide: "Organisation & Team ausblenden ▴",
+    wsCreateDemoBtn: "Fertiges Demo-Workspace anlegen",
     wsEmptyOrgsHint: "Noch kein Arbeitsbereich vorhanden — legen Sie unten Ihre erste Organisation an oder nehmen Sie eine Einladung an.",
     wsSelectPrompt: "Auswählen …",
     wsNoneSelected: "KEINE AUSWAHL",
@@ -343,9 +347,13 @@ export const COPY = {
     wsOrgOverline: "01 / ORGANISATION",
     wsOrgTitle: "Select workspace",
     wsOrgLabel: "Workspace",
-    wsAutoCreated: "Personal workspace automatically set up.",
+    wsAutoCreated:
+      "Ready-to-use Demo Workspace set up. You can also create your own custom workspace under 'Organisation & Team'.",
+    wsModeHint:
+      "Two options: test directly in the pre-filled demo workspace, or create your own custom workspace under 'Organisation & Team'.",
     wsTeamShow: "Organisation & Team settings ▾",
     wsTeamHide: "Hide organisation & team ▴",
+    wsCreateDemoBtn: "Create pre-filled demo workspace",
     wsEmptyOrgsHint: "No workspace yet — create your first organisation below or accept an invitation code.",
     wsSelectPrompt: "Select …",
     wsNoneSelected: "NO SELECTION",

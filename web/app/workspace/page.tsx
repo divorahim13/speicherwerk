@@ -222,7 +222,7 @@ export default function WorkspacePage() {
           const made = await call<Workspace>("/auth/workspaces", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: "Personal Workspace" }),
+            body: JSON.stringify({ name: "Demo Workspace (Pre-filled)", seed_demo: true }),
           });
           const refreshed = await loadIdentity();
           if (!activeMount) return;
@@ -279,6 +279,19 @@ export default function WorkspacePage() {
     };
   }, [base, compareA, compareB]);
 
+  useEffect(() => {
+    if (compareA || compareB) return;
+    const ok = runs.filter((r) => r.status === "succeeded");
+    for (let i = 0; i < ok.length; i += 1) {
+      const match = ok.find((other, idx) => idx > i && other.snapshot_id === ok[i].snapshot_id);
+      if (match) {
+        setCompareA(ok[i].id);
+        setCompareB(match.id);
+        return;
+      }
+    }
+  }, [runs, compareA, compareB]);
+
   const perform = async (fn: () => Promise<void>) => {
     setError("");
     setMessage("");
@@ -289,16 +302,18 @@ export default function WorkspacePage() {
     }
   };
 
-  const createWorkspace = () =>
+  const createWorkspace = (seedDemo = false) =>
     perform(async () => {
+      const targetName = seedDemo ? "Demo Workspace (Pre-filled)" : name;
       const made = await call<Workspace>("/auth/workspaces", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name: targetName, seed_demo: seedDemo }),
       });
       await loadIdentity();
       setActive(made.id);
-      setName("");
+      if (!seedDemo) setName("");
+      setShowTeamSettings(false);
     });
 
   const createAsset = () =>
@@ -521,6 +536,9 @@ export default function WorkspacePage() {
                   </button>
                 </div>
               </div>
+              <p className="field-note" style={{ marginBottom: 0 }}>
+                {t.wsModeHint}
+              </p>
               {showTeamSettings && (
                 <div className="team-drawer">
                   <div className="private-grid" style={{ marginTop: 0 }}>
@@ -529,7 +547,7 @@ export default function WorkspacePage() {
                         {t.wsNewOrg}
                         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
                       </label>
-                      <button className="small-button" onClick={createWorkspace}>
+                      <button className="small-button" onClick={() => void createWorkspace(false)}>
                         {t.wsCreate}
                       </button>
                     </div>
@@ -546,6 +564,15 @@ export default function WorkspacePage() {
                         {t.wsAccept}
                       </button>
                     </div>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => void createWorkspace(true)}
+                    >
+                      {t.wsCreateDemoBtn}
+                    </button>
                   </div>
                   {active && role === "owner" && (
                     <div className="team-drawer-members">
@@ -911,7 +938,7 @@ export default function WorkspacePage() {
                       </div>
                       <details>
                         <summary>{t.wsCmpShowTable}</summary>
-                        <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsMembersTitle}>
+                        <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsCmpShowTable}>
                           <table>
                             <thead>
                               <tr>

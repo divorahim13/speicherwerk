@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse, Response
 
+from .demo_seed import seed_demo_workspace
 from .identity import Identity
 
 router = APIRouter(prefix="/auth")
@@ -141,21 +142,23 @@ async def callback(request: Request) -> Response:
     )
     identity = Identity(os.environ["SW_OIDC_ISSUER"], info["sub"])
     with Session(engine) as db, db.begin():
+        session, csrf = create_session(db, identity, verified_email)
         existing = db.execute(
             text("SELECT id FROM sw_list_identity_workspaces(:issuer,:subject) LIMIT 1"),
             {"issuer": identity.issuer, "subject": identity.subject},
         ).scalar_one_or_none()
         if existing is None:
+            demo_id = str(uuid4())
             db.execute(
                 text("SELECT sw_create_workspace(:id,:name,:issuer,:subject)"),
                 {
-                    "id": str(uuid4()),
-                    "name": "Personal Workspace",
+                    "id": demo_id,
+                    "name": "Demo Workspace (Pre-filled)",
                     "issuer": identity.issuer,
                     "subject": identity.subject,
                 },
             )
-        session, csrf = create_session(db, identity, verified_email)
+            seed_demo_workspace(db, demo_id)
     target = os.environ["SW_APP_ORIGIN"].rstrip("/")
     secure = target.startswith("https://")
     response = RedirectResponse(target + "/workspace")
@@ -200,6 +203,7 @@ def session_info(request: Request) -> dict[str, Any]:
 
 class WorkspaceInput(BaseModel):
     name: str
+    seed_demo: bool = False
 
 
 @router.post("/workspaces", status_code=201)
@@ -226,6 +230,8 @@ def create_workspace(request: Request, body: WorkspaceInput) -> dict[str, str]:
                 "subject": identity.subject,
             },
         )
+        if body.seed_demo:
+            seed_demo_workspace(db, workspace_id)
     return {"id": workspace_id, "name": name}
 
 
