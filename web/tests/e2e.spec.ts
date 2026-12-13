@@ -113,10 +113,11 @@ test("Apache ECharts renders 3 dispatch panels, ESP32 telemetry filter works, an
   await expect(page.getByRole("button", { name: "Fetch SMARD DE-LU", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start optimisation", exact: true })).toBeVisible();
 
-  // Dashboard `/` also exposes Sign out button when authenticated and revokes session
+  // Dashboard `/` exposes Sign out button when authenticated and routes to locked /workspace on sign-out
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/workspace\?signed_out=1/);
+  await expect(page.getByText(/You have been securely signed out/i)).toBeVisible();
   expect(errors).toEqual([]);
 });

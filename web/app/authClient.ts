@@ -29,5 +29,9 @@ export async function performLogout(): Promise<string | null> {
     const data = await response.json().catch(() => ({ detail: "Logout failed" }));
     throw new Error(typeof data.detail === "string" ? data.detail : "Logout failed");
   }
-  return response.headers.get("x-oidc-logout-url");
+  const oidcUrl = response.headers.get("x-oidc-logout-url");
+  if (oidcUrl && typeof window !== "undefined") {
+    window.sessionStorage.setItem("sw_just_logged_out", "1");
+  }
+  return oidcUrl;
 }

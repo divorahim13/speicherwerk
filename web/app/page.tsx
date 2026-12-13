@@ -88,6 +88,11 @@ export default function Home() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
 
   useEffect(() => {
+    if (window.sessionStorage.getItem("sw_just_logged_out") === "1") {
+      window.sessionStorage.removeItem("sw_just_logged_out");
+      window.location.replace("/workspace?signed_out=1");
+      return;
+    }
     void fetchAuthSession().then(setAuthSession).catch(() => {});
   }, []);
 
@@ -98,11 +103,7 @@ export default function Home() {
         window.location.assign(oidcLogoutUrl);
         return;
       }
-      setAuthSession({
-        authenticated: false,
-        login_available: authSession?.login_available ?? false,
-        workspaces: [],
-      });
+      window.location.assign("/workspace?signed_out=1");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Logout failed");
     }
@@ -374,6 +375,9 @@ export default function Home() {
         <div className="notice">
           <b>{t.noticeLead}</b>
           <span>{t.noticeText}</span>
+          <a href="/workspace" style={{ color: "#194a38", fontWeight: 700 }}>
+            {t.workspaceLink} ↗
+          </a>
         </div>
         {error && (
           <div className="error" role="alert">

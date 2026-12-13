@@ -162,6 +162,9 @@ export default function WorkspacePage() {
   useEffect(() => {
     const saved = localStorage.getItem("sw-lang");
     if (saved === "de" || saved === "en") setLang(saved);
+    if (new URLSearchParams(window.location.search).get("signed_out") === "1") {
+      setMessage(COPY[saved === "en" ? "en" : "de"].wsSignedOutNotice);
+    }
   }, []);
 
   useEffect(() => {
@@ -348,6 +351,7 @@ export default function WorkspacePage() {
         return;
       }
       await loadIdentity();
+      setMessage(t.wsSignedOutNotice);
     });
 
   const invite = () =>
