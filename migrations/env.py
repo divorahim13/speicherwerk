@@ -3,12 +3,12 @@ import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from speicherwerk.db import Base
+from speicherwerk.db import Base, normalize_db_url
 
 config = context.config
-database_url = os.environ.get("SW_DATABASE_URL")
+database_url = os.environ.get("SW_DATABASE_URL") or os.environ.get("DATABASE_URL")
 if database_url:
-    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    config.set_main_option("sqlalchemy.url", normalize_db_url(database_url).replace("%", "%%"))
 target_metadata = Base.metadata
 
 if context.is_offline_mode():

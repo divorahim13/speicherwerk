@@ -9,6 +9,15 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
+def normalize_db_url(raw: str) -> str:
+    """Ensure SQLAlchemy uses the psycopg3 driver for standard postgresql:// URIs."""
+    if raw.startswith("postgresql://"):
+        return "postgresql+psycopg://" + raw[len("postgresql://") :]
+    if raw.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw[len("postgres://") :]
+    return raw
+
+
 def new_id() -> str:
     return str(uuid4())
 

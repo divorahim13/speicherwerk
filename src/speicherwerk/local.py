@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse, Response
 
 from .calendar import market_intervals
 from .connector import read_simulator
-from .db import AssetRevision, Price, Run, Snapshot, Telemetry
+from .db import AssetRevision, Price, Run, Snapshot, Telemetry, normalize_db_url
 from .device_ingest import TelemetryIngestInput, normalize_ingest, verify_device_token
 from .domain import Battery
 from .market import SMARD_SOURCE_LABEL, fetch_smard_day
@@ -34,7 +34,11 @@ from .reports import csv_report, pdf_report
 from .simulator import freshness
 from .strategies import idle, optimize, rule_based
 
-URL = os.environ.get("SW_DATABASE_URL", "postgresql+psycopg://swlocal@127.0.0.1:55432/postgres")
+URL = normalize_db_url(
+    os.environ.get("SW_DATABASE_URL")
+    or os.environ.get("DATABASE_URL")
+    or "postgresql+psycopg://swlocal@127.0.0.1:55432/postgres"
+)
 engine = create_engine(URL, pool_pre_ping=True)
 
 

@@ -6,11 +6,13 @@ import sys
 
 from sqlalchemy import create_engine, text
 
+from speicherwerk.db import normalize_db_url
 from speicherwerk.local import seed
 
-URL = os.environ.get("SW_DATABASE_URL", "")
-if not URL:
-    raise SystemExit("SW_DATABASE_URL must be set")
+RAW_URL = os.environ.get("SW_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
+if not RAW_URL:
+    raise SystemExit("SW_DATABASE_URL or DATABASE_URL must be set")
+URL = normalize_db_url(RAW_URL)
 
 BOOTSTRAP_SQL = """
 DO $$
