@@ -30,6 +30,7 @@ from .db import AssetRevision, Price, Run, Snapshot, Telemetry, normalize_db_url
 from .device_ingest import TelemetryIngestInput, normalize_ingest, verify_device_token
 from .domain import Battery
 from .market import SMARD_SOURCE_LABEL, fetch_smard_day
+from .metrics_push import maybe_push_metrics
 from .reports import csv_report, pdf_report
 from .simulator import freshness
 from .strategies import idle, optimize, rule_based
@@ -161,6 +162,22 @@ async def local_only(
         route = getattr(request.scope.get("route"), "path", "unmatched")
         REQUESTS.labels(request.method, route, str(status)).inc()
         LATENCY.labels(request.method, route).observe(time.perf_counter() - started)
+        maybe_push_metrics(_refresh_queue_gauges)
+
+
+def _refresh_queue_gauges() -> None:
+    try:
+        with engine.connect() as connection:
+            queued = connection.execute(
+                text("SELECT count(*) FROM runs WHERE status='queued'")
+            ).scalar_one()
+            private_queued = connection.execute(
+                text("SELECT sw_private_queue_depth()")
+            ).scalar_one()
+        QUEUE.set(queued)
+        PRIVATE_QUEUE.set(private_queued)
+    except SQLAlchemyError:
+        log.debug("queue gauge refresh skipped")
 
 
 def seed() -> None:
