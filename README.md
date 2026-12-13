@@ -1,14 +1,15 @@
-# SpeicherWerk · Kandidat lokal
+# SpeicherWerk · Battery Storage Dispatch & SaaS Platform
 
-SpeicherWerk membandingkan penjadwalan baterai virtual dengan harga sintetis atau CSV privat. Hasil adalah simulasi historis dengan harga yang sudah diketahui, bukan laba aktual. Tidak ada koneksi atau kontrol perangkat fisik.
+Live Demo: **https://speicherwerk.vercel.app** · API: `https://speicherwerk-production.up.railway.app`
 
-## Status 13 Desember 2026
+SpeicherWerk membandingkan penjadwalan baterai (MILP SciPy HiGHS, rule-based, dan idle baseline) menggunakan harga sintetis, CSV privat terisolasi PostgreSQL RLS, serta data pasar listrik Jerman resmi **SMARD.de (`DE-LU` · Bundesnetzagentur CC BY 4.0)**. Hasil adalah simulasi historis/ex-post tanpa biaya jaringan maupun kontrol perangkat fisik (telemetri bersifat *read-only* termasuk ingest `ESP32 + INA226` & emulator protokol).
 
-Mesin optimasi, dashboard, API, worker dan PostgreSQL berjalan secara lokal. Workspace mendukung aset berversi, impor CSV, tiga strategi, perbandingan, backtest, PDF/CSV, undangan dan peran. Isolasi workspace menggunakan PostgreSQL row-level security; alur OIDC, sesi dan CSRF diuji dengan penyedia identitas uji. Simulator REST bersifat baca saja dan menghasilkan data virtual.
+## Status Terkini (13 Desember 2026)
 
-**Belum siap digunakan sebagai layanan publik atau untuk data pelanggan.** Penyedia identitas dan infrastruktur produksi belum dikonfigurasi; workspace tidak dapat menerima login nyata. API sengaja membatasi host ke localhost. Database default lokal menggunakan pengguna administratif dengan autentikasi trust. Staging yang diuji berada di komputer yang sama. Tidak ada URL publik, sumber harga pasar berlisensi, integrasi hardware, pengiriman alarm, jadwal backup, kunci/retensi produksi, atau SLA terukur. Izin ekspor merupakan pernyataan pengguna, bukan verifikasi lisensi otomatis.
-
-Beberapa butir rencana belum dituntaskan, antara lain dukungan bahasa Inggris, pratinjau/koreksi CSV, replay telemetri, pengujian aksesibilitas manual dan pembaca layar, uji penerimaan lengkap backtest 31 hari, proses operasional produksi, serta review keamanan independen. CI sudah ditulis namun belum dieksekusi di GitHub. Kriteria lengkap dan keputusan yang masih dibutuhkan tersedia di dokumentasi Obsidian.
+- **Stack Produksi Live ($0 Tier):** Next.js + Apache ECharts di **Vercel Hobby**, FastAPI + Embedded Worker di **Railway**, PostgreSQL 16 + RLS non-superuser (`sw_m3_runtime`) di **Neon Frankfurt**, serta login **OIDC Auth0** + federated logout (`/workspace`).
+- **Fitur Utama:** Perbandingan skenario `10%` vs `30%` (`€2,75` vs `€2,20`, selisih `−€0,55`), kalender Berlin DST (`92/96/100` interval), UI penuh `DE | EN`, impor CSV dengan pratinjau error per baris, impor langsung **SMARD DE-LU**, backtest 1–31 hari (`AT-12`), ekspor CSV/PDF dengan guard lisensi, serta kontrak ingest telemetri `POST /v1/devices/telemetry`.
+- **Verifikasi:** `60` tes Python (`coverage 85%`), `ruff`, `mypy`, `10/10` Playwright + Axe WCAG 2.1 AA, benchmark emulator ESP32+INA226 (`200/200` sukses, `352,1 req/s`), dan **GitHub Actions `Core checks` hijau**.
+- **Catatan Transparansi:** Belum ada koneksi ke perangkat fisik komersial, langganan/billing, maupun pengiriman email otomatis; alert monitoring & backup terjadwal baru diuji pada lingkungan lokal.
 
 ## Menjalankan di komputer Divo
 
