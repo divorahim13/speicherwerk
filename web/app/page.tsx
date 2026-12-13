@@ -461,7 +461,7 @@ export default function Home() {
             <button type="button" onClick={() => void pollTelemetry()}>
               {t.simStep}
             </button>
-            <label style={{ margin: 0, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <label className="sim-inline-label">
               <span>{t.simSpeed}</span>
               <select
                 aria-label={t.simSpeed}
@@ -473,7 +473,7 @@ export default function Home() {
                 <option value={5}>5x</option>
               </select>
             </label>
-            <label style={{ margin: 0, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <label className="sim-inline-label">
               <span>{t.simSourceFilter}</span>
               <select
                 aria-label={t.simSourceFilter}
