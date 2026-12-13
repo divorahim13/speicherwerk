@@ -1,0 +1,17 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="speicherwerk-local"}'
+        values: '1 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SpeicherwerkApiDown
+        exp_alerts:
+          - exp_labels:
+              job: speicherwerk-local
+              severity: warning
+            exp_annotations:
+              summary: SpeicherWerk API scrape has failed for two minutes

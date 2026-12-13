@@ -1,0 +1,55 @@
+name: Core checks
+on: [push, pull_request]
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    env:
+      SW_DATABASE_URL: postgresql+psycopg://swlocal@127.0.0.1:55432/sw_ci
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: swlocal
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U swlocal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-lock.txt
+      - run: python -m pip install -e . --no-deps
+      - run: createdb -h 127.0.0.1 -p 55432 -U swlocal sw_ci
+      - run: alembic upgrade head
+      - run: psql -h 127.0.0.1 -p 55432 -U swlocal -d sw_ci -v ON_ERROR_STOP=1 -f ops/bootstrap-local-rls.sql
+      - run: ruff check src tests migrations ops
+      - run: ruff format --check src tests migrations ops
+      - run: mypy src
+      - run: pytest --cov=speicherwerk --cov-branch --cov-report=term-missing
+      - run: python -m build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: python ops/seed_e2e.py
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Start local services
+        run: |
+          python -m uvicorn speicherwerk.local:app --host 127.0.0.1 --port 8008 > /tmp/sw-api.log 2>&1 &
+          python -m speicherwerk.worker > /tmp/sw-worker.log 2>&1 &
+          cd web
+          npm run start > /tmp/sw-web.log 2>&1 &
+          curl --fail --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8008/healthz
+          curl --fail --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:3000/
+      - run: npm run test:e2e
+        working-directory: web

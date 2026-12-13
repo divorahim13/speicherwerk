@@ -1,0 +1,17 @@
+groups:
+  - name: speicherwerk
+    rules:
+      - alert: SpeicherwerkApiDown
+        expr: up{job="speicherwerk-local"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: SpeicherWerk API scrape has failed for two minutes
+      - alert: SpeicherwerkHighServerErrorRate
+        expr: sum(rate(speicherwerk_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(speicherwerk_http_requests_total[5m])), 0.001) > 0.02 and sum(increase(speicherwerk_http_requests_total[5m])) >= 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: SpeicherWerk server errors exceed the local test threshold

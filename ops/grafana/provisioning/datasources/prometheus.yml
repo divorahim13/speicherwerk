@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  - name: SpeicherWerk Prometheus
+    uid: speicherwerk-prometheus
+    type: prometheus
+    access: proxy
+    url: ${SW_PROMETHEUS_URL}
+    isDefault: true
+    editable: false

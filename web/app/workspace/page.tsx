@@ -1,0 +1,967 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { COPY, formatMoney, type Lang } from "../i18n";
+
+type Workspace = { id: string; name: string; role: string };
+type Identity = {
+  authenticated: boolean;
+  login_available: boolean;
+  subject?: string;
+  workspaces: Workspace[];
+};
+type Asset = { id: string; name: string; revision: number };
+type Snapshot = { id: string; day: string; source: string; allow_export: boolean };
+type Run = {
+  id: string;
+  status: string;
+  reserve_soc: string;
+  snapshot_id: string;
+  margin_eur: string | null;
+  message: string;
+};
+type Member = { issuer: string; subject: string; role: string; revoked_at: string | null };
+type Backtest = {
+  id: string;
+  complete: boolean;
+  failed_days?: number;
+  total_margin_eur: string | null;
+  days: { day: string; status: string; margin_eur: string | null; message?: string }[];
+};
+type Interval = {
+  time: string;
+  start_kwh: string;
+  end_kwh: string;
+  charge_kw: string;
+  discharge_kw: string;
+  price_eur_mwh: string;
+  margin_eur: string;
+};
+type Compared = {
+  a: { result: { intervals: Interval[] } };
+  b: { result: { intervals: Interval[] } };
+  difference_eur: string;
+};
+
+interface CsvPreviewSummary {
+  rowCount: number;
+  negativeCount: number;
+  issues: string[];
+}
+
+function inspectCsvText(rawText: string): CsvPreviewSummary {
+  const lines = rawText
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    return { rowCount: 0, negativeCount: 0, issues: ["CSV is empty."] };
+  }
+  const issues: string[] = [];
+  if (lines[0] !== "start_utc,end_utc,price_eur_mwh,market_zone") {
+    issues.push("Line 1: expected header start_utc,end_utc,price_eur_mwh,market_zone");
+  }
+  let negativeCount = 0;
+  for (let i = 1; i < lines.length; i += 1) {
+    const lineNum = i + 1;
+    const cols = lines[i].split(",");
+    if (cols.length !== 4) {
+      issues.push(`Line ${lineNum}: expected 4 columns.`);
+      continue;
+    }
+    const [startUtc, endUtc, priceStr, zone] = cols;
+    const startMs = Date.parse(startUtc);
+    const endMs = Date.parse(endUtc);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs !== 900_000) {
+      issues.push(`Line ${lineNum}: timestamps must form a valid 15-min UTC interval.`);
+    }
+    const price = Number(priceStr);
+    if (!Number.isFinite(price)) {
+      issues.push(`Line ${lineNum}: invalid numeric price "${priceStr}".`);
+    } else if (price < 0) {
+      negativeCount += 1;
+    }
+    if (zone !== "DE-LU") {
+      issues.push(`Line ${lineNum}: market_zone "${zone}" must be DE-LU.`);
+    }
+    if (issues.length >= 8) break;
+  }
+  const rowCount = Math.max(0, lines.length - 1);
+  if (![92, 96, 100].includes(rowCount)) {
+    issues.push(`Total intervals (${rowCount}) should match 92, 96, or 100 for Berlin market day.`);
+  }
+  return { rowCount, negativeCount, issues };
+}
+
+const defaults = {
+  capacity_kwh: "100",
+  charge_kw: "100",
+  discharge_kw: "100",
+  min_soc: "0.1",
+  max_soc: "0.9",
+  reserve_soc: "0.1",
+  initial_soc: "0.5",
+  charge_efficiency: "1",
+  discharge_efficiency: "1",
+  degradation_eur_mwh: "10",
+};
+
+function csrf() {
+  return document.cookie.split("; ").find((c) => c.startsWith("sw_csrf="))?.slice(8) ?? "";
+}
+
+async function call<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.method && options.method !== "GET") {
+    headers.set("x-csrf-token", decodeURIComponent(csrf()));
+  }
+  const response = await fetch(url, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({ detail: "Request failed" }));
+    throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json();
+}
+
+export default function WorkspacePage() {
+  const [lang, setLang] = useState<Lang>("de");
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [active, setActive] = useState("");
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [asset, setAsset] = useState("");
+  const [snapshot, setSnapshot] = useState("");
+  const [name, setName] = useState("");
+  const [assetName, setAssetName] = useState("");
+  const [config, setConfig] = useState<Record<string, string>>(defaults);
+  const [day, setDay] = useState("2026-12-13");
+  const [file, setFile] = useState<File | null>(null);
+  const [csvText, setCsvText] = useState("");
+  const [allowExport, setAllowExport] = useState(false);
+  const [reserve, setReserve] = useState("10");
+  const [strategy, setStrategy] = useState("milp");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [members, setMembers] = useState<Member[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("viewer");
+  const [inviteToken, setInviteToken] = useState("");
+  const [acceptToken, setAcceptToken] = useState("");
+  const [backtestIds, setBacktestIds] = useState<string[]>([]);
+  const [backtests, setBacktests] = useState<Backtest[]>([]);
+  const [compareA, setCompareA] = useState("");
+  const [compareB, setCompareB] = useState("");
+  const [comparison, setComparison] = useState<Compared | null>(null);
+  const [interval, setIntervalIndex] = useState(0);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("sw-lang");
+    if (saved === "de" || saved === "en") setLang(saved);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    localStorage.setItem("sw-lang", lang);
+  }, [lang]);
+
+  const t = COPY[lang];
+  const base = active ? "/v1/private/workspaces/" + encodeURIComponent(active) : "";
+  const currentBase = useRef(base);
+  currentBase.current = base;
+  const role = identity?.workspaces.find((w) => w.id === active)?.role;
+
+  const csvSummary = useMemo(() => (csvText ? inspectCsvText(csvText) : null), [csvText]);
+
+  const loadIdentity = useCallback(async () => {
+    const result = await call<Identity>("/auth/session");
+    setIdentity(result);
+    return result;
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!base) return;
+    const [a, s, r] = await Promise.all([
+      call<Asset[]>(base + "/assets"),
+      call<Snapshot[]>(base + "/snapshots"),
+      call<Run[]>(base + "/runs"),
+    ]);
+    if (currentBase.current !== base) return;
+    setAssets(a);
+    setSnapshots(s);
+    setRuns(r);
+    if (role === "owner") {
+      const m = await call<Member[]>(base + "/members");
+      if (currentBase.current === base) setMembers(m);
+    } else setMembers([]);
+    const summaries = await call<{ id: string }[]>(base + "/backtests");
+    const details = await Promise.all(
+      summaries.slice(0, 10).map((x) => call<Backtest>(base + "/backtests/" + x.id)),
+    );
+    if (currentBase.current === base) setBacktests(details);
+  }, [base, role]);
+
+  useEffect(() => {
+    void loadIdentity().catch((e) => setError(e.message));
+  }, [loadIdentity]);
+
+  useEffect(() => {
+    setAssets([]);
+    setSnapshots([]);
+    setRuns([]);
+    setBacktests([]);
+    setBacktestIds([]);
+    setCompareA("");
+    setCompareB("");
+    setComparison(null);
+    setAsset("");
+    setSnapshot("");
+    if (!base) return;
+    void refresh().catch((e) => setError(e.message));
+    const timer = setInterval(() => void refresh().catch((e) => setError(e.message)), 4000);
+    return () => clearInterval(timer);
+  }, [base, refresh]);
+
+  useEffect(() => {
+    setComparison(null);
+    setIntervalIndex(0);
+    if (!base || !compareA || !compareB) return;
+    let live = true;
+    void call<Compared>(
+      base + "/compare?a=" + encodeURIComponent(compareA) + "&b=" + encodeURIComponent(compareB),
+    )
+      .then((x) => {
+        if (live) setComparison(x);
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [base, compareA, compareB]);
+
+  const perform = async (fn: () => Promise<void>) => {
+    setError("");
+    setMessage("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Request failed");
+    }
+  };
+
+  const createWorkspace = () =>
+    perform(async () => {
+      const made = await call<Workspace>("/auth/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      await loadIdentity();
+      setActive(made.id);
+      setName("");
+    });
+
+  const createAsset = () =>
+    perform(async () => {
+      await call(base + "/assets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: assetName, config }),
+      });
+      setAssetName("");
+      setMessage(t.wsAssetSaved);
+      await refresh();
+    });
+
+  const handleFileChange = async (picked: File | null) => {
+    setFile(picked);
+    if (!picked) {
+      setCsvText("");
+      return;
+    }
+    const textVal = await picked.text();
+    setCsvText(textVal);
+  };
+
+  const upload = () =>
+    perform(async () => {
+      const payload = csvText ? new TextEncoder().encode(csvText) : file ? await file.arrayBuffer() : null;
+      if (!payload) throw new Error("Bitte wählen Sie eine CSV-Datei.");
+      const result = await call<{ intervals: number; duplicate_import: boolean }>(
+        base + "/imports?day=" + encodeURIComponent(day) + "&allow_export=" + String(allowExport),
+        { method: "POST", headers: { "Content-Type": "text/csv" }, body: payload },
+      );
+      setMessage(
+        result.duplicate_import
+          ? "Diese Daten wurden bereits importiert."
+          : result.intervals + " Intervalle importiert.",
+      );
+      await refresh();
+    });
+
+  const uploadSmard = () =>
+    perform(async () => {
+      const result = await call<{
+        intervals: number;
+        duplicate_import: boolean;
+        source_label: string;
+        delayed: boolean;
+      }>(
+        base + "/imports/smard?day=" + encodeURIComponent(day) + "&allow_export=" + String(allowExport),
+        { method: "POST" },
+      );
+      setMessage(
+        `${result.source_label}: ${result.intervals} ${lang === "en" ? "intervals" : "Intervalle"}${result.delayed ? " (" + t.smardDelayed + ")" : ""}`,
+      );
+      await refresh();
+    });
+
+  const start = () =>
+    perform(async () => {
+      if (!asset || !snapshot) throw new Error("Bitte wählen Sie Speicher und Daten.");
+      await call(base + "/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({
+          asset_id: asset,
+          snapshot_id: snapshot,
+          reserve_soc: String(Number(reserve) / 100),
+          strategy,
+        }),
+      });
+      setMessage("Berechnung gestartet.");
+      await refresh();
+    });
+
+  const logout = () =>
+    perform(async () => {
+      await call("/auth/logout", { method: "POST" });
+      setActive("");
+      await loadIdentity();
+    });
+
+  const invite = () =>
+    perform(async () => {
+      const result = await call<{ invitation_token: string }>(base + "/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+      });
+      setInviteToken(result.invitation_token);
+      setMessage("Einladung erstellt. Teilen Sie den Code sicher mit dem Empfänger.");
+    });
+
+  const accept = () =>
+    perform(async () => {
+      const result = await call<{ workspace_id: string }>("/auth/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitation_token: acceptToken }),
+      });
+      await loadIdentity();
+      setActive(result.workspace_id);
+      setAcceptToken("");
+      setMessage("Einladung angenommen.");
+    });
+
+  const startBacktest = () =>
+    perform(async () => {
+      if (!asset || backtestIds.length === 0) {
+        throw new Error("Speicher und zusammenhängende Markttage auswählen.");
+      }
+      await call(base + "/backtests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({
+          asset_id: asset,
+          snapshot_ids: backtestIds,
+          reserve_soc: String(Number(reserve) / 100),
+          strategy,
+        }),
+      });
+      setMessage("Backtest gestartet.");
+      await refresh();
+    });
+
+  const retryBacktest = (backtestId: string) =>
+    perform(async () => {
+      const res = await call<{ retried_days: number }>(base + `/backtests/${backtestId}/retry`, {
+        method: "POST",
+      });
+      setMessage(`${res.retried_days} Tag(e) neu eingereiht.`);
+      await refresh();
+    });
+
+  return (
+    <div className="private-shell">
+      <header className="private-header">
+        <a href="/">{t.wsBack}</a>
+        <span>{t.wsHeaderTag}</span>
+        <div className="header-actions" style={{ marginLeft: "auto" }}>
+          <div className="lang-switch" role="group" aria-label="Language">
+            <button type="button" aria-pressed={lang === "de"} onClick={() => setLang("de")}>
+              DE
+            </button>
+            <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")}>
+              EN
+            </button>
+          </div>
+          {identity?.authenticated && (
+            <button className="small-button" onClick={logout} style={{ marginLeft: 0 }}>
+              {t.wsLogout}
+            </button>
+          )}
+        </div>
+      </header>
+      <main className="private-main">
+        <div className="overline">SPEICHERWERK / PROFESSIONAL</div>
+        <h1>{t.wsTitle}</h1>
+        {error && (
+          <div role="alert" className="error">
+            {error}
+          </div>
+        )}
+        {message && (
+          <div role="status" className="notice">
+            {message}
+          </div>
+        )}
+        {!identity ? (
+          <p>{t.wsAuthLoading}</p>
+        ) : !identity.authenticated ? (
+          <section className="panel">
+            <h2>{t.wsAuthTitle}</h2>
+            <p>{t.wsAuthDesc}</p>
+            {identity.login_available ? (
+              <a className="link-button" href="/auth/login">
+                {t.wsAuthBtn}
+              </a>
+            ) : (
+              <p>{t.wsAuthMissing}</p>
+            )}
+          </section>
+        ) : (
+          <>
+            <section className="panel">
+              <div className="section-top">
+                <div>
+                  <div className="overline">{t.wsOrgOverline}</div>
+                  <h2>{t.wsOrgTitle}</h2>
+                </div>
+                <span className="badge soft">{role ?? t.wsNoneSelected}</span>
+              </div>
+              <label>
+                {t.wsOrgLabel}
+                <select
+                  value={active}
+                  onChange={(e) => {
+                    setActive(e.target.value);
+                    setInviteToken("");
+                  }}
+                >
+                  <option value="">{t.wsSelectPrompt}</option>
+                  {identity.workspaces.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} · {w.role}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="inline">
+                <label>
+                  {t.wsNewOrg}
+                  <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
+                </label>
+                <button className="small-button" onClick={createWorkspace}>
+                  {t.wsCreate}
+                </button>
+              </div>
+              <div className="inline">
+                <label>
+                  {t.wsInviteCode}
+                  <input
+                    value={acceptToken}
+                    onChange={(e) => setAcceptToken(e.target.value)}
+                    autoComplete="off"
+                  />
+                </label>
+                <button className="small-button" onClick={accept}>
+                  {t.wsAccept}
+                </button>
+              </div>
+            </section>
+
+            {active && role === "owner" && (
+              <section className="panel">
+                <div className="overline">{t.wsMembersOverline}</div>
+                <h2>{t.wsMembersTitle}</h2>
+                <p>{t.wsMembersDesc}</p>
+                <div className="private-grid">
+                  <label>
+                    {t.wsInviteEmail}
+                    <input
+                      type="email"
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {t.wsInviteRole}
+                    <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                      <option value="viewer">Viewer</option>
+                      <option value="analyst">Analyst</option>
+                    </select>
+                  </label>
+                </div>
+                <button className="small-button" onClick={invite}>
+                  {t.wsInviteCreate}
+                </button>
+                {inviteToken && (
+                  <label>
+                    {t.wsInviteCreatedCode}
+                    <input readOnly value={inviteToken} />
+                  </label>
+                )}
+                <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsMembersTitle}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t.wsColMember}</th>
+                        <th>{t.wsColRole}</th>
+                        <th>{t.wsColStatus}</th>
+                        <th>{t.wsColAction}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {members.map((m) => (
+                        <tr key={m.issuer + m.subject}>
+                          <td>{m.subject}</td>
+                          <td>{m.role}</td>
+                          <td>{m.revoked_at ? t.wsStatusRevoked : t.wsStatusActive}</td>
+                          <td>
+                            {!m.revoked_at && (
+                              <button
+                                className="text-button"
+                                onClick={() =>
+                                  void perform(async () => {
+                                    await call(base + "/members/revoke", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        issuer: m.issuer,
+                                        subject: m.subject,
+                                      }),
+                                    });
+                                    await refresh();
+                                  })
+                                }
+                              >
+                                {t.wsRevoke}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {active && (
+              <>
+                <div className="private-grid">
+                  <section className="panel">
+                    <div className="overline">{t.wsAssetOverline}</div>
+                    <h2>{t.wsAssetTitle}</h2>
+                    <p>{t.wsAssetDesc}</p>
+                    <label>
+                      {t.wsAssetLabel}
+                      <input value={assetName} onChange={(e) => setAssetName(e.target.value)} />
+                    </label>
+                    <div className="param-grid">
+                      {Object.entries(config).map(([key, value]) => (
+                        <label key={key}>
+                          {key.replaceAll("_", " ")}
+                          <input
+                            value={value}
+                            inputMode="decimal"
+                            onChange={(e) => setConfig({ ...config, [key]: e.target.value })}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <button
+                      className="small-button"
+                      disabled={role === "viewer"}
+                      onClick={createAsset}
+                    >
+                      {t.wsSaveAsset}
+                    </button>
+                  </section>
+
+                  <section className="panel">
+                    <div className="overline">{t.wsDataOverline}</div>
+                    <h2>{t.wsDataTitle}</h2>
+                    <p>{t.wsDataDesc}</p>
+                    <label>
+                      {t.wsDayLabel}
+                      <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
+                    </label>
+                    <label>
+                      {t.wsFileLabel}
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    {csvSummary && (
+                      <div className="csv-preview" role="region" aria-label={t.wsPreviewTitle}>
+                        <strong>{t.wsPreviewTitle}</strong>
+                        <p style={{ margin: "6px 0 0" }}>
+                          {csvSummary.rowCount} {t.wsPreviewRows} · {t.wsPreviewNeg}:{" "}
+                          {csvSummary.negativeCount} · {t.wsPreviewIssues}:{" "}
+                          {csvSummary.issues.length}
+                        </p>
+                        {csvSummary.issues.length === 0 ? (
+                          <p style={{ color: "#245b37", margin: "6px 0 0" }}>{t.wsPreviewOk}</p>
+                        ) : (
+                          <>
+                            <ul className="csv-issues">
+                              {csvSummary.issues.map((issue) => (
+                                <li key={issue}>{issue}</li>
+                              ))}
+                            </ul>
+                            <label>
+                              {t.wsPreviewEditLabel}
+                              <textarea
+                                rows={5}
+                                value={csvText}
+                                onChange={(e) => setCsvText(e.target.value)}
+                              />
+                            </label>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={allowExport}
+                        onChange={(e) => setAllowExport(e.target.checked)}
+                      />{" "}
+                      {t.wsAllowExport}
+                    </label>
+                    <div className="inline" style={{ flexWrap: "wrap" }}>
+                      <button
+                        className="small-button"
+                        disabled={role === "viewer"}
+                        onClick={upload}
+                      >
+                        {t.wsUploadBtn}
+                      </button>
+                      <button
+                        type="button"
+                        className="small-button"
+                        disabled={role === "viewer"}
+                        onClick={() => void uploadSmard()}
+                      >
+                        {t.wsSmardImportBtn}
+                      </button>
+                    </div>
+                    <div className="method">{t.wsCsvColumnsNote}</div>
+                    <h3>{t.wsImportedTitle}</h3>
+                    <ul>
+                      {snapshots.map((s) => (
+                        <li key={s.id}>
+                          {s.day} · {s.source} ·{" "}
+                          {s.allow_export ? t.wsExportAllowed : t.wsExportBlocked}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </div>
+
+                <section className="panel">
+                  <div className="overline">{t.wsRunOverline}</div>
+                  <h2>{t.wsRunTitle}</h2>
+                  <div className="private-grid">
+                    <label>
+                      {t.wsRunAssetLabel}
+                      <select value={asset} onChange={(e) => setAsset(e.target.value)}>
+                        <option value="">{t.wsSelectPrompt}</option>
+                        {assets.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} · Version {a.revision}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t.wsRunDataLabel}
+                      <select value={snapshot} onChange={(e) => setSnapshot(e.target.value)}>
+                        <option value="">{t.wsSelectPrompt}</option>
+                        {snapshots.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.day} · {s.source}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t.wsRunReserveLabel}
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={reserve}
+                        onChange={(e) => setReserve(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {t.wsRunStrategyLabel}
+                      <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
+                        <option value="milp">{t.wsStratMilp}</option>
+                        <option value="rule_based">{t.wsStratRule}</option>
+                        <option value="idle">{t.wsStratIdle}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <button className="small-button" disabled={role === "viewer"} onClick={start}>
+                    {t.wsRunStartBtn}
+                  </button>
+                  <h3>{t.wsRunsTitle}</h3>
+                  <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsRunsTitle}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t.wsColId}</th>
+                          <th>{t.wsColStatus}</th>
+                          <th>{t.wsColMargin}</th>
+                          <th>{t.wsColAction}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {runs.map((r) => (
+                          <tr key={r.id}>
+                            <td>{r.id.slice(0, 8)}</td>
+                            <td>{r.status}</td>
+                            <td>{r.margin_eur !== null ? formatMoney(r.margin_eur, lang) : "—"}</td>
+                            <td>
+                              {r.status === "succeeded" &&
+                                snapshots.find((s) => s.id === r.snapshot_id)?.allow_export && (
+                                  <>
+                                    <a href={base + "/runs/" + r.id + "/export/csv"}>CSV</a>
+                                    {" · "}
+                                    <a href={base + "/runs/" + r.id + "/export/pdf"}>PDF</a>
+                                  </>
+                                )}
+                              {["running", "queued"].includes(r.status) && role !== "viewer" && (
+                                <button
+                                  className="text-button"
+                                  onClick={() =>
+                                    void perform(async () => {
+                                      await call(base + "/runs/" + r.id + "/cancel", {
+                                        method: "POST",
+                                      });
+                                      await refresh();
+                                    })
+                                  }
+                                >
+                                  Abbrechen
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section className="panel">
+                  <div className="overline">{t.wsCmpOverline}</div>
+                  <h2>{t.wsCmpTitle}</h2>
+                  <p>{t.wsCmpDesc}</p>
+                  <div className="private-grid">
+                    <label>
+                      {t.resA}
+                      <select value={compareA} onChange={(e) => setCompareA(e.target.value)}>
+                        <option value="">{t.wsSelectPrompt}</option>
+                        {runs
+                          .filter((r) => r.status === "succeeded")
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.id.slice(0, 8)} · {r.margin_eur} €
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t.resB}
+                      <select value={compareB} onChange={(e) => setCompareB(e.target.value)}>
+                        <option value="">{t.wsSelectPrompt}</option>
+                        {runs
+                          .filter((r) => r.status === "succeeded")
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.id.slice(0, 8)} · {r.margin_eur} €
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+                  {comparison && (
+                    <>
+                      <div className="method">
+                        <b>
+                          {t.wsCmpDiff} · {formatMoney(comparison.difference_eur, lang)}
+                        </b>
+                        <br />
+                        {t.wsCmpDeltaNote}
+                      </div>
+                      <label>
+                        {t.chartSliderLabel}
+                        <input
+                          className="interval-slider"
+                          type="range"
+                          min="0"
+                          max={comparison.a.result.intervals.length - 1}
+                          value={interval}
+                          onChange={(e) => setIntervalIndex(Number(e.target.value))}
+                        />
+                      </label>
+                      <div className="interval-detail">
+                        <div>
+                          <small>UTC</small>
+                          <strong>{comparison.a.result.intervals[interval].time}</strong>
+                        </div>
+                        <div>
+                          <small>€/MWh</small>
+                          <strong>{comparison.a.result.intervals[interval].price_eur_mwh}</strong>
+                        </div>
+                        <div>
+                          <small>{t.chartEnergyA}</small>
+                          <strong>{comparison.a.result.intervals[interval].end_kwh}</strong>
+                        </div>
+                        <div>
+                          <small>{t.chartEnergyB}</small>
+                          <strong>{comparison.b.result.intervals[interval].end_kwh}</strong>
+                        </div>
+                      </div>
+                      <details>
+                        <summary>{t.wsCmpShowTable}</summary>
+                        <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsMembersTitle}>
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>ZEIT UTC</th>
+                                <th>PREIS</th>
+                                <th>A ENERGIE</th>
+                                <th>B ENERGIE</th>
+                                <th>A LEISTUNG</th>
+                                <th>B LEISTUNG</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {comparison.a.result.intervals.map((row, i) => (
+                                <tr key={row.time}>
+                                  <td>{row.time}</td>
+                                  <td>{row.price_eur_mwh}</td>
+                                  <td>{row.end_kwh}</td>
+                                  <td>{comparison.b.result.intervals[i]?.end_kwh}</td>
+                                  <td>{Number(row.discharge_kw) - Number(row.charge_kw)}</td>
+                                  <td>
+                                    {Number(comparison.b.result.intervals[i]?.discharge_kw) -
+                                      Number(comparison.b.result.intervals[i]?.charge_kw)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </details>
+                    </>
+                  )}
+                </section>
+
+                <section className="panel">
+                  <div className="overline">{t.wsBacktestOverline}</div>
+                  <h2>{t.wsBacktestTitle}</h2>
+                  <p>{t.wsBacktestDesc}</p>
+                  <label>
+                    {t.wsBacktestDaysLabel}
+                    <select
+                      className="multi-select"
+                      multiple
+                      value={backtestIds}
+                      onChange={(e) =>
+                        setBacktestIds(
+                          Array.from(e.currentTarget.selectedOptions, (o) => o.value),
+                        )
+                      }
+                    >
+                      {snapshots.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.day}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="small-button"
+                    disabled={role === "viewer"}
+                    onClick={startBacktest}
+                  >
+                    {t.wsBacktestStartBtn}
+                  </button>
+                  {backtests.map((bt) => {
+                    const hasFailed =
+                      (bt.failed_days ?? 0) > 0 ||
+                      bt.days.some((d) => ["failed", "timed_out"].includes(d.status));
+                    return (
+                      <div className="method" key={bt.id}>
+                        <b>Backtest {bt.id.slice(0, 8)}</b> ·{" "}
+                        {bt.complete && bt.total_margin_eur !== null
+                          ? formatMoney(bt.total_margin_eur, lang)
+                          : t.wsIncompleteBt}
+                        <ul>
+                          {bt.days.map((d) => (
+                            <li key={d.day}>
+                              {d.day} · {d.status} ·{" "}
+                              {d.margin_eur === null ? "—" : formatMoney(d.margin_eur, lang)}
+                              {d.message ? ` (${d.message})` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                        {hasFailed && role !== "viewer" && (
+                          <button
+                            type="button"
+                            className="small-button retry-btn"
+                            onClick={() => void retryBacktest(bt.id)}
+                          >
+                            {t.wsRetryFailed}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
