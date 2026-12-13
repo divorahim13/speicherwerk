@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchAuthSession, performLogout, type AuthSession } from "./authClient";
 import DispatchCharts from "./components/DispatchCharts";
 import { COPY, formatClock, formatMoney, formatNumber, type Lang } from "./i18n";
@@ -63,16 +63,54 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 
+function buildSparklinePoints(intervals?: Interval[]): string {
+  if (!intervals || intervals.length === 0) return "0,18 64,18";
+  const cumulative: number[] = [];
+  let sum = 0;
+  for (const row of intervals) {
+    sum += Number(row.margin_eur);
+    cumulative.push(sum);
+  }
+  const min = Math.min(0, ...cumulative);
+  const max = Math.max(0.01, ...cumulative);
+  const span = Math.max(0.01, max - min);
+  const step = Math.max(1, Math.floor(cumulative.length / 16));
+  const sampled = cumulative.filter((_, idx) => idx % step === 0 || idx === cumulative.length - 1);
+  return sampled
+    .map((val, idx) => {
+      const x = (idx / Math.max(1, sampled.length - 1)) * 64;
+      const y = 24 - ((val - min) / span) * 20;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+}
+
+function formatDayPill(dayIso: string, lang: Lang): string {
+  const parsed = new Date(`${dayIso}T12:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return dayIso;
+  return new Intl.DateTimeFormat(lang === "de" ? "de-DE" : "en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(parsed);
+}
+
 export default function Home() {
   const [lang, setLang] = useState<Lang>("de");
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [a, setA] = useState("");
   const [b, setB] = useState("");
+  const [targetSlot, setTargetSlot] = useState<"a" | "b">("a");
   const [reserve, setReserve] = useState("10");
   const [assetId, setAssetId] = useState("");
   const [snapshotId, setSnapshotId] = useState("");
   const [selected, setSelected] = useState(0);
+  const [chartSlot, setChartSlot] = useState<"a" | "b" | "both">("a");
+  const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
+  const [showMethodInfo, setShowMethodInfo] = useState(false);
+  const [showTelemetryMore, setShowTelemetryMore] = useState(false);
+  const [showAllRuns, setShowAllRuns] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [difference, setDifference] = useState<string | null>(null);
@@ -112,8 +150,11 @@ export default function Home() {
   useEffect(() => {
     const saved = localStorage.getItem("sw-lang");
     if (saved === "de" || saved === "en") setLang(saved);
-    setA(localStorage.getItem("sw-a") ?? "");
-    setB(localStorage.getItem("sw-b") ?? "");
+    const savedA = localStorage.getItem("sw-a") ?? "";
+    const savedB = localStorage.getItem("sw-b") ?? "";
+    setA(savedA);
+    setB(savedB);
+    if (savedA && !savedB) setTargetSlot("b");
   }, []);
 
   useEffect(() => {
@@ -201,9 +242,10 @@ export default function Home() {
 
   const ra = runs.find((x) => x.id === a);
   const rb = runs.find((x) => x.id === b);
+
   useEffect(() => {
     setSelected(0);
-  }, [a]);
+  }, [a, chartSlot]);
 
   useEffect(() => {
     if (
@@ -226,7 +268,7 @@ export default function Home() {
       .catch((e) => {
         if (active) {
           setDifference(null);
-          setError(e.message);
+          setError(e instanceof Error ? e.message : "Vergleich fehlgeschlagen");
         }
       });
     return () => {
@@ -234,8 +276,26 @@ export default function Home() {
     };
   }, [a, b, ra?.status, rb?.status, ra?.snapshot_id, rb?.snapshot_id]);
 
+  const activeChartRun = chartSlot === "b" && rb?.result ? rb : ra?.result ? ra : rb;
   const one = ra?.result?.intervals[selected];
   const two = ra?.snapshot_id === rb?.snapshot_id ? rb?.result?.intervals[selected] : undefined;
+
+  const fahrplanPoints = useMemo(() => {
+    if (!activeChartRun?.result) return [];
+    const compareRun = chartSlot === "both" && ra?.snapshot_id === rb?.snapshot_id ? rb : undefined;
+    return activeChartRun.result.intervals.map((row, idx) => ({
+      time: row.time,
+      priceEurMwh: Number(row.price_eur_mwh),
+      chargeKw: Number(row.charge_kw),
+      dischargeKw: Number(row.discharge_kw),
+      energyKwh: Number(row.end_kwh),
+      comparePowerKw: compareRun?.result?.intervals[idx]
+        ? Number(compareRun.result.intervals[idx].discharge_kw) -
+          Number(compareRun.result.intervals[idx].charge_kw)
+        : undefined,
+    }));
+  }, [activeChartRun, chartSlot, ra?.snapshot_id, rb]);
+
   const historySamples = telemetryHistory?.samples ?? [];
   const activeSample: TelemetrySample | null =
     simHistoryIdx !== null && historySamples[simHistoryIdx]
@@ -249,6 +309,22 @@ export default function Home() {
       : telemetrySourceFilter
         ? (telemetryHistory?.status ?? "offline")
         : (telemetry?.status ?? telemetryHistory?.status ?? "offline");
+
+  const socNum = activeSample ? Math.max(0, Math.min(100, Number(activeSample.soc_percent))) : 0;
+  const filledBars = Math.round(socNum / 10);
+
+  const selectedSnapshot =
+    catalog?.snapshots.find((x) => x.id === (snapshotId || catalog?.snapshots[0]?.id)) ??
+    catalog?.snapshots[0];
+  const activeAsset =
+    catalog?.assets.find((x) => x.id === (assetId || catalog?.assets[0]?.id)) ?? catalog?.assets[0];
+
+  const diffPercent = useMemo(() => {
+    if (difference === null || !ra?.result) return null;
+    const baseMargin = Number(ra.result.margin_eur);
+    if (!Number.isFinite(baseMargin) || Math.abs(baseMargin) < 0.001) return null;
+    return (Number(difference) / Math.abs(baseMargin)) * 100;
+  }, [difference, ra?.result]);
 
   const run = async () => {
     if (!catalog?.assets[0] || !catalog.snapshots[0]) return;
@@ -268,9 +344,10 @@ export default function Home() {
           strategy: "milp",
         }),
       });
-      if (!a) {
+      if (targetSlot === "a" || !a) {
         setA(response.id);
         localStorage.setItem("sw-a", response.id);
+        setTargetSlot("b");
       } else {
         setB(response.id);
         localStorage.setItem("sw-b", response.id);
@@ -297,40 +374,47 @@ export default function Home() {
     }
   };
 
+  const resetConfig = () => {
+    setReserve("10");
+    setTargetSlot("a");
+    setA("");
+    setB("");
+    localStorage.removeItem("sw-a");
+    localStorage.removeItem("sw-b");
+    setError("");
+  };
+
   return (
-    <div className="app">
-      <aside>
-        <div className="brand">
-          <span className="mark">S</span>
-          <span>
-            Speicher<span className="brand-light">Werk</span>
-            <small>{t.brandSub}</small>
-          </span>
-        </div>
-        <div className="side-label">{t.sideLabel}</div>
-        <nav aria-label={t.sideLabel}>
-          <a className="active" href="#vergleich">
-            ◫ <span>{t.navCompare}</span>
-          </a>
-          <a href="#fahrplan">
-            ▥ <span>{t.navSchedule}</span>
-          </a>
-          <a href="#historie">
-            ◷ <span>{t.navHistory}</span>
-          </a>
-        </nav>
-        <div className="side-foot">
-          <span className="dot" /> {t.localEnv}
-          <small>{t.localStage}</small>
-        </div>
-      </aside>
-      <main id="vergleich">
-        <header>
-          <div className="crumb">
-            {t.crumb[0]} <span>/</span> {t.crumb[1]} <span>/</span> {t.crumb[2]}
+    <div className="sw-shell">
+      <header className="sw-topbar">
+        <div className="sw-topbar-inner">
+          <div className="sw-topbar-left">
+            <a className="sw-logo" href="#vergleich">
+              <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2L3 7l9 5 9-5-9-5z" fill="#34d399" />
+                <path d="M3 12l9 5 9-5" fill="none" stroke="#10b981" strokeWidth="2.2" />
+                <path d="M3 17l9 5 9-5" fill="none" stroke="#059669" strokeWidth="2.2" />
+              </svg>
+              <span>SpeicherWerk</span>
+            </a>
+            <nav className="sw-topnav" aria-label={t.sideLabel}>
+              <a className="active" href="#vergleich">
+                {t.navCompare}
+              </a>
+              <a href="#fahrplan">{t.navSchedule}</a>
+              <a href="#historie">{t.navHistory}</a>
+              <a href="/workspace">{t.workspaceLink} ↗</a>
+            </nav>
           </div>
-          <div className="header-actions">
-            <a href="/workspace">{t.workspaceLink} ↗</a>
+          <div className="sw-topbar-right">
+            <span className="env">
+              <i />{" "}
+              {!authSession
+                ? t.authCheckingBadge
+                : authSession.authenticated
+                  ? t.authSignedIn
+                  : t.refDemoPill}
+            </span>
             {authSession?.authenticated ? (
               <button type="button" className="header-logout" onClick={() => void handleLogout()}>
                 {t.authSignOut}
@@ -350,176 +434,217 @@ export default function Home() {
                 EN
               </button>
             </div>
-            <span className="env">
-              <i />{" "}
-              {!authSession
-                ? t.authCheckingBadge
-                : authSession.authenticated
-                  ? t.authSignedIn
-                  : t.localBadge}
-            </span>
+            <a className="sw-avatar" href="/workspace" aria-label={`SW ${t.workspaceLink}`} title={t.workspaceLink}>
+              SW
+            </a>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <section className="hero">
+      <main className="sw-main" id="vergleich">
+        <section className="sw-hero-row">
           <div>
-            <div className="eyebrow">
-              <span /> {t.heroEyebrow}
-            </div>
-            <h1>
-              {t.heroTitlePre}
-              <em>{t.heroTitleEm}</em>
-            </h1>
-            <p>{t.heroDesc}</p>
+            <h1>{t.refTitle}</h1>
           </div>
-          <div className="hero-id">
-            01 <span>{t.heroStepLabel}</span>
+          <div className="sw-hero-actions">
+            <span className="sw-date-pill">
+              📅 {selectedSnapshot ? formatDayPill(selectedSnapshot.day, lang) : formatDayPill(smardDay, lang)}
+            </span>
+            {ra?.status === "succeeded" ? (
+              <a className="sw-export-btn" href={`/v1/runs/${ra.id}/export/pdf`}>
+                ⬇ {t.refExportBtn}
+              </a>
+            ) : (
+              <a className="sw-export-btn" href="#historie">
+                ⬇ {t.refExportBtn}
+              </a>
+            )}
           </div>
         </section>
 
-        <div className="notice">
+        <div className="notice sw-compact-notice">
           <b>
             {!authSession
               ? t.authCheckingLead
               : authSession.authenticated
                 ? t.authNoticeLead
                 : t.noticeLead}
-          </b>
+          </b>{" "}
           <span>
             {!authSession ? " " : authSession.authenticated ? t.authNoticeText : t.noticeText}
           </span>
-          <a href="/workspace" style={{ color: "#194a38", fontWeight: 700 }}>
+          <a href="/workspace" style={{ color: "#14532d", fontWeight: 700 }}>
             {t.workspaceLink} ↗
           </a>
         </div>
+
         {error && (
           <div className="error" role="alert">
             {error}
           </div>
         )}
 
-        <section className="panel simulator" aria-label={t.simTitle}>
-          <div className="section-top">
-            <div>
-              <div className="overline">{t.simOverline}</div>
-              <h2>{t.simTitle}</h2>
-            </div>
-            <span className="badge soft">
-              {activeStatus === "current"
-                ? t.simCurrent
-                : activeStatus === "stale"
-                  ? t.simStale
-                  : activeStatus === "historical"
-                    ? "REPLAY"
-                    : t.simOffline}
-            </span>
-          </div>
-          <p>{t.simDesc}</p>
-          {activeStatus === "offline" && (
-            <div className="notice" role="status">
-              {t.simDisconnectBanner}
-            </div>
-          )}
-          <div className="interval-detail">
-            <div>
-              <small>{t.simSoc}</small>
-              <strong>
-                {activeSample ? formatNumber(activeSample.soc_percent, lang) + " %" : "—"}
-              </strong>
-            </div>
-            <div>
-              <small>{t.simPower}</small>
-              <strong>
-                {activeSample ? formatNumber(activeSample.power_kw, lang) + " kW" : "—"}
-              </strong>
-            </div>
-            <div>
-              <small>{t.simTimestamp}</small>
-              <strong>{activeSample ? formatClock(activeSample.timestamp, lang) : "—"}</strong>
-            </div>
-            <div>
-              <small>{activeSample?.voltage_v ? t.simVoltage : t.simQuality}</small>
-              <strong>
-                {activeSample?.voltage_v
-                  ? `${formatNumber(activeSample.voltage_v, lang)} V · ${formatNumber(activeSample.current_a ?? 0, lang)} A`
-                  : (activeSample?.quality ?? activeStatus)}
-              </strong>
-            </div>
-          </div>
-          <div className="sim-controls">
-            <button type="button" onClick={() => setSimPaused((p) => !p)}>
-              {simPaused ? t.simResume : t.simPause}
-            </button>
-            <button type="button" onClick={() => void pollTelemetry()}>
-              {t.simStep}
-            </button>
-            <label className="sim-inline-label">
-              <span>{t.simSpeed}</span>
-              <select
-                aria-label={t.simSpeed}
-                value={simSpeed}
-                onChange={(e) => setSimSpeed(Number(e.target.value) as 1 | 2 | 5)}
-              >
-                <option value={1}>1x</option>
-                <option value={2}>2x</option>
-                <option value={5}>5x</option>
-              </select>
-            </label>
-            <label className="sim-inline-label">
-              <span>{t.simSourceFilter}</span>
-              <select
-                aria-label={t.simSourceFilter}
-                value={telemetrySourceFilter}
-                onChange={(e) => {
-                  setTelemetrySourceFilter(e.target.value);
-                  setSimHistoryIdx(null);
-                }}
-              >
-                <option value="">{t.simSourceAll}</option>
-                <option value="simulated">{t.simSourceSim}</option>
-                <option value="esp32_ina226">{t.simSourceEsp32}</option>
-              </select>
-            </label>
-          </div>
-          {historySamples.length > 1 && (
-            <div className="sim-history">
-              <label style={{ margin: 0 }} htmlFor="sim-history-range">
-                {t.simHistoryLabel} ({simHistoryIdx === null ? historySamples.length : simHistoryIdx + 1}/
-                {historySamples.length})
-              </label>
-              <input
-                id="sim-history-range"
-                type="range"
-                min={0}
-                max={historySamples.length - 1}
-                value={simHistoryIdx ?? historySamples.length - 1}
-                onChange={(e) => setSimHistoryIdx(Number(e.target.value))}
+        <section className="bess-banner" aria-label={t.refVirtTitle}>
+          <div className="bess-banner-main">
+            <div className="bess-visual">
+              <img
+                src="/bess-container.jpg"
+                alt={t.refVirtTitle}
+                className="bess-hero-img"
               />
-              {simHistoryIdx !== null && (
-                <button
-                  type="button"
-                  className="small-button"
-                  onClick={() => setSimHistoryIdx(null)}
+            </div>
+            <div className="bess-identity">
+              <span className="bess-status-line">
+                <i className={"bess-led " + activeStatus} />
+                {activeStatus === "current"
+                  ? t.simCurrent
+                  : activeStatus === "stale"
+                    ? t.simStale
+                    : activeStatus === "historical"
+                      ? "REPLAY"
+                      : activeStatus === "offline"
+                        ? t.simOffline
+                        : t.refSimBadge}
+              </span>
+              <h2>{t.refVirtTitle}</h2>
+              <p>{activeAsset ? `${activeAsset.name} · 100 kWh · 100 kW` : "BESS-01 · 100 kWh · 100 kW"}</p>
+            </div>
+
+            <div className="bess-metrics">
+              <div className="bess-metric-item">
+                <small>{t.refSocTitle}</small>
+                <strong>{activeSample ? `${formatNumber(activeSample.soc_percent, lang)} %` : "—"}</strong>
+                <div className="soc-bars" aria-hidden="true">
+                  {Array.from({ length: 10 }, (_, idx) => (
+                    <span key={idx} className={idx < filledBars ? "lit" : ""} />
+                  ))}
+                </div>
+              </div>
+              <div className="bess-metric-item">
+                <small>{t.refPowerTitle}</small>
+                <strong>{activeSample ? `${formatNumber(activeSample.power_kw, lang)} kW` : "—"}</strong>
+              </div>
+              <div className="bess-metric-item">
+                <small>{t.refTimeTitle}</small>
+                <strong>{activeSample ? formatClock(activeSample.timestamp, lang) : "—"}</strong>
+                {activeSample?.voltage_v && (
+                  <span className="bess-hw-sub">
+                    {formatNumber(activeSample.voltage_v, lang)} V ·{" "}
+                    {formatNumber(activeSample.current_a ?? 0, lang)} A
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="bess-actions">
+              <button
+                type="button"
+                className="bess-icon-btn"
+                aria-label={simPaused ? t.simResume : t.simPause}
+                title={simPaused ? t.simResume : t.simPause}
+                onClick={() => setSimPaused((p) => !p)}
+              >
+                {simPaused ? "▶" : "⏸"}
+              </button>
+              <button
+                type="button"
+                className="bess-icon-btn"
+                aria-label={t.refTelemetryMore}
+                aria-expanded={showTelemetryMore}
+                title={t.refTelemetryMore}
+                onClick={() => setShowTelemetryMore((prev) => !prev)}
+              >
+                •••
+              </button>
+            </div>
+          </div>
+
+          <div className="bess-footer-bar">
+            <span className="bess-note">{t.simDesc}</span>
+            <div className="bess-inline-controls">
+              <label className="bess-source-label">
+                <span>{t.simSourceFilter}</span>
+                <select
+                  aria-label={t.simSourceFilter}
+                  value={telemetrySourceFilter}
+                  onChange={(e) => {
+                    setTelemetrySourceFilter(e.target.value);
+                    setSimHistoryIdx(null);
+                  }}
                 >
-                  {t.simLiveBtn}
-                </button>
+                  <option value="">{t.simSourceAll}</option>
+                  <option value="simulated">{t.simSourceSim}</option>
+                  <option value="esp32_ina226">{t.simSourceEsp32}</option>
+                </select>
+              </label>
+              <button type="button" className="bess-ghost-btn" onClick={() => void pollTelemetry()}>
+                {t.simStep}
+              </button>
+            </div>
+          </div>
+
+          {showTelemetryMore && (
+            <div className="bess-drawer">
+              <label className="sim-inline-label">
+                <span>{t.simSpeed}</span>
+                <select
+                  aria-label={t.simSpeed}
+                  value={simSpeed}
+                  onChange={(e) => setSimSpeed(Number(e.target.value) as 1 | 2 | 5)}
+                >
+                  <option value={1}>1x</option>
+                  <option value={2}>2x</option>
+                  <option value={5}>5x</option>
+                </select>
+              </label>
+              {historySamples.length > 1 && (
+                <div className="sim-history" style={{ flex: "1 1 280px", marginTop: 0 }}>
+                  <label style={{ margin: 0, color: "#e6f4e5" }} htmlFor="sim-history-range">
+                    {t.simHistoryLabel} ({simHistoryIdx === null ? historySamples.length : simHistoryIdx + 1}/
+                    {historySamples.length})
+                  </label>
+                  <input
+                    id="sim-history-range"
+                    type="range"
+                    min={0}
+                    max={historySamples.length - 1}
+                    value={simHistoryIdx ?? historySamples.length - 1}
+                    onChange={(e) => setSimHistoryIdx(Number(e.target.value))}
+                  />
+                  {simHistoryIdx !== null && (
+                    <button
+                      type="button"
+                      className="bess-ghost-btn"
+                      onClick={() => setSimHistoryIdx(null)}
+                    >
+                      {t.simLiveBtn}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
         </section>
 
-        <div className="workspace">
-          <section className="panel form-panel">
+        <div className="ref-grid">
+          <section className="panel ref-config">
             <div className="section-top">
-              <div>
-                <div className="overline">{t.cfgOverline}</div>
-                <h2>{t.cfgTitle}</h2>
-              </div>
-              <span className="badge">MILP</span>
+              <h2>
+                <span aria-hidden="true">⚙</span> {t.refConfigTitle}
+              </h2>
+              <button
+                type="button"
+                className="icon-reset-btn"
+                aria-label={t.refResetBtn}
+                title={t.refResetBtn}
+                onClick={resetConfig}
+              >
+                ↻
+              </button>
             </div>
-            <p>{t.cfgDesc}</p>
+
             <label>
-              {t.cfgAsset} <span>{t.cfgExample}</span>
+              {t.refAssetLabel}
               <select
                 value={assetId || catalog?.assets[0]?.id || ""}
                 onChange={(e) => setAssetId(e.target.value)}
@@ -531,8 +656,9 @@ export default function Home() {
                 ))}
               </select>
             </label>
+
             <label>
-              {t.cfgDay} <span>DE–LU</span>
+              {t.refZoneLabel} <span>DE-LU</span>
               <select
                 value={snapshotId || catalog?.snapshots[0]?.id || ""}
                 onChange={(e) => setSnapshotId(e.target.value)}
@@ -544,6 +670,7 @@ export default function Home() {
                 ))}
               </select>
             </label>
+
             <div className="smard-row">
               <input
                 type="date"
@@ -556,280 +683,345 @@ export default function Home() {
               </button>
             </div>
             {smardStatus && <div className="field-note">{smardStatus}</div>}
-            <label htmlFor="reserve">
-              {t.cfgReserve} <span>{t.cfgPercent}</span>
-            </label>
-            <div className="input-wrap">
-              <input
-                id="reserve"
-                type="number"
-                min="10"
-                max="50"
-                step="1"
-                value={reserve}
-                onChange={(e) => setReserve(e.target.value)}
-              />
-              <strong>%</strong>
+
+            <div className="reserve-header">
+              <label htmlFor="reserve" style={{ margin: 0 }}>
+                {t.cfgReserve}
+              </label>
+              <div className="reserve-pill-input">
+                <input
+                  id="reserve"
+                  type="number"
+                  min="10"
+                  max="50"
+                  step="1"
+                  value={reserve}
+                  onChange={(e) => setReserve(e.target.value)}
+                />
+                <span>%</span>
+              </div>
             </div>
-            <div className="field-note">{t.cfgHint}</div>
-            <button onClick={run} disabled={busy || !catalog}>
-              {busy ? t.cfgStarting : t.cfgSubmit} <span>↗</span>
+            <input
+              className="reserve-range"
+              type="range"
+              aria-label={t.cfgReserve + " Slider"}
+              min="10"
+              max="50"
+              step="1"
+              value={Math.min(50, Math.max(10, Number(reserve) || 10))}
+              onChange={(e) => setReserve(e.target.value)}
+            />
+            <div className="range-bounds">
+              <span>10 %</span>
+              <span>50 %</span>
+            </div>
+
+            <div className="target-group">
+              <span className="target-label">{t.refTargetLabel}</span>
+              <div className="segmented-toggle" role="group" aria-label={t.refTargetLabel}>
+                <button
+                  type="button"
+                  aria-pressed={targetSlot === "a"}
+                  onClick={() => setTargetSlot("a")}
+                >
+                  {t.resA}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={targetSlot === "b"}
+                  onClick={() => setTargetSlot("b")}
+                >
+                  {t.resB}
+                </button>
+              </div>
+            </div>
+
+            <button className="ref-run-btn" onClick={run} disabled={busy || !catalog}>
+              <span aria-hidden="true">⚡</span> {busy ? t.cfgStarting : t.cfgSubmit}
             </button>
-            <div className="mini-note">◌ &nbsp; {t.cfgBgNote}</div>
+
+            <div className="ref-specs">
+              <div>
+                <span>{t.refStartSocLabel}</span>
+                <strong>50 %</strong>
+              </div>
+              <div>
+                <span>{t.refIntervalLabel}</span>
+                <strong>15 min</strong>
+              </div>
+            </div>
           </section>
 
-          <section className="panel result-panel">
-            <div className="section-top">
-              <div>
-                <div className="overline">{t.resOverline}</div>
-                <h2>{t.resTitle}</h2>
-              </div>
-              <span className="badge soft">{t.resBadge}</span>
-            </div>
-            <p>{t.resDesc}</p>
-            <div className="select-row">
-              {(
-                [
-                  [a, setA, t.resA, "sw-a"],
-                  [b, setB, t.resB, "sw-b"],
-                ] as const
-              ).map(([value, setter, label, key]) => (
-                <label key={key}>
-                  {label}
-                  <select
-                    value={value}
-                    onChange={(e) => {
-                      setter(e.target.value);
-                      localStorage.setItem(key, e.target.value);
-                    }}
-                  >
-                    <option value="">{t.resSelect}</option>
-                    {runs.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {formatNumber(Number(r.reserve_soc) * 100, lang)} % · {r.status} ·{" "}
-                        {r.id.slice(0, 6)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
+          <div className="ref-right-col">
             {ra && rb && ra.snapshot_id !== rb.snapshot_id && (
-              <div className="error" role="status">
+              <div className="error" role="status" style={{ marginBottom: 14 }}>
                 {t.resMismatch}
               </div>
             )}
-            <div className="metrics">
-              <div>
-                <small>{t.resA.toUpperCase()}</small>
-                <strong>{ra?.result ? formatMoney(ra.result.margin_eur, lang) : "—"}</strong>
-                <span>
-                  {ra
-                    ? formatNumber(Number(ra.reserve_soc) * 100, lang) + t.resReserveSuffix
-                    : t.resNoSelection}
-                </span>
-              </div>
-              <div>
-                <small>{t.resB.toUpperCase()}</small>
-                <strong>{rb?.result ? formatMoney(rb.result.margin_eur, lang) : "—"}</strong>
-                <span>
-                  {rb
-                    ? formatNumber(Number(rb.reserve_soc) * 100, lang) + t.resReserveSuffix
-                    : t.resNoSelection}
-                </span>
-              </div>
-              <div className="delta">
-                <small>{t.resDelta}</small>
-                <strong>{difference !== null ? formatMoney(difference, lang) : "—"}</strong>
-                <span>{t.resSimMargin}</span>
-              </div>
-            </div>
-            <div className="method">
-              <b>{t.resMethodTitle}</b>
-              <br />
-              {t.resMethodBody}
-            </div>
-          </section>
-        </div>
 
-        <section className="panel chart-panel" id="fahrplan">
-          <div className="section-top">
-            <div>
-              <div className="overline">{t.chartOverline}</div>
-              <h2>{t.chartTitle}</h2>
-              <p>{t.chartDesc}</p>
-            </div>
-            <span className="badge soft">{t.chartIntervalBadge}</span>
-          </div>
-          {ra?.result ? (
-            <>
-              <DispatchCharts
-                timestamps={ra.result.intervals.map((v) => v.time)}
-                selected={selected}
-                onSelect={setSelected}
-                lang={lang}
-                panels={[
-                  {
-                    key: "price",
-                    title: t.chartPrice,
-                    unit: "€/MWh",
-                    valuesA: ra.result.intervals.map((v) => Number(v.price_eur_mwh)),
-                  },
-                  {
-                    key: "power",
-                    title: t.chartPower,
-                    unit: "kW",
-                    step: true,
-                    valuesA: ra.result.intervals.map(
-                      (v) => Number(v.discharge_kw) - Number(v.charge_kw),
-                    ),
-                    valuesB:
-                      ra.snapshot_id === rb?.snapshot_id
-                        ? rb?.result?.intervals.map(
-                            (v) => Number(v.discharge_kw) - Number(v.charge_kw),
-                          )
-                        : undefined,
-                  },
-                  {
-                    key: "energy",
-                    title: t.chartEnergy,
-                    unit: "kWh",
-                    valuesA: ra.result.intervals.map((v) => Number(v.end_kwh)),
-                    valuesB:
-                      ra.snapshot_id === rb?.snapshot_id
-                        ? rb?.result?.intervals.map((v) => Number(v.end_kwh))
-                        : undefined,
-                  },
-                ]}
-              />
-              <div className="timeline" aria-hidden="true">
-                {ra.result.intervals.map((v, i) => (
-                  <span
-                    key={v.time}
-                    className={"bar " + (i === selected ? "chosen" : "")}
-                    style={{
-                      height:
-                        Math.max(
-                          6,
-                          Math.min(100, Math.abs(Number(v.discharge_kw) - Number(v.charge_kw))),
-                        ) + "%",
+            <div className="ref-kpi-row">
+              <section className="panel kpi-card">
+                <div className="kpi-head">
+                  <span className="slot-badge slot-a">A</span>
+                  <select
+                    aria-label={t.resA}
+                    value={a}
+                    onChange={(e) => {
+                      setA(e.target.value);
+                      localStorage.setItem("sw-a", e.target.value);
                     }}
-                  />
-                ))}
-              </div>
-              <input
-                className="interval-slider"
-                type="range"
-                aria-label={t.chartSliderLabel}
-                aria-valuetext={one ? formatClock(one.time, lang) : ""}
-                min="0"
-                max={ra.result.intervals.length - 1}
-                value={selected}
-                onChange={(e) => setSelected(Number(e.target.value))}
-              />
-              <div className="axis">
-                {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-                  <span key={f}>
-                    {formatClock(
-                      ra.result!.intervals[
-                        Math.min(
-                          ra.result!.intervals.length - 1,
-                          Math.floor(f * ra.result!.intervals.length),
-                        )
-                      ].time,
-                      lang,
-                    )}
-                  </span>
-                ))}
-              </div>
-              <div className="interval-detail">
-                <div>
-                  <small>{t.chartIntervalSel}</small>
-                  <strong>{one ? formatClock(one.time, lang) : "—"}</strong>
+                  >
+                    <option value="">{t.resA}</option>
+                    {runs.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {formatNumber(Number(r.reserve_soc) * 100, lang)} % · {r.id.slice(0, 6)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div>
-                  <small>STROMPREIS / PRICE</small>
-                  <strong>{one ? formatNumber(one.price_eur_mwh, lang) + " €/MWh" : "—"}</strong>
+                <div className="kpi-body">
+                  <div>
+                    <strong className="kpi-val">{ra?.result ? formatMoney(ra.result.margin_eur, lang) : "—"}</strong>
+                    <span className="kpi-sub">
+                      {ra ? formatNumber(Number(ra.reserve_soc) * 100, lang) + t.resReserveSuffix : t.resNoSelection}
+                    </span>
+                  </div>
+                  <svg width="64" height="28" viewBox="0 0 64 28" aria-hidden="true">
+                    <polyline
+                      fill="none"
+                      stroke="#2e9e5b"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={buildSparklinePoints(ra?.result?.intervals)}
+                    />
+                  </svg>
                 </div>
-                <div>
-                  <small>{t.chartEnergyA}</small>
-                  <strong>{one ? formatNumber(one.end_kwh, lang) + " kWh" : "—"}</strong>
+              </section>
+
+              <section className="panel kpi-card">
+                <div className="kpi-head">
+                  <span className="slot-badge slot-b">B</span>
+                  <select
+                    aria-label={t.resB}
+                    value={b}
+                    onChange={(e) => {
+                      setB(e.target.value);
+                      localStorage.setItem("sw-b", e.target.value);
+                    }}
+                  >
+                    <option value="">{t.resB}</option>
+                    {runs.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {formatNumber(Number(r.reserve_soc) * 100, lang)} % · {r.id.slice(0, 6)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div>
-                  <small>{t.chartEnergyB}</small>
-                  <strong>{two ? formatNumber(two.end_kwh, lang) + " kWh" : "—"}</strong>
+                <div className="kpi-body">
+                  <div>
+                    <strong className="kpi-val">{rb?.result ? formatMoney(rb.result.margin_eur, lang) : "—"}</strong>
+                    <span className="kpi-sub">
+                      {rb ? formatNumber(Number(rb.reserve_soc) * 100, lang) + t.resReserveSuffix : t.resNoSelection}
+                    </span>
+                  </div>
+                  <svg width="64" height="28" viewBox="0 0 64 28" aria-hidden="true">
+                    <polyline
+                      fill="none"
+                      stroke="#2563eb"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={buildSparklinePoints(rb?.result?.intervals)}
+                    />
+                  </svg>
                 </div>
-              </div>
-              <details>
-                <summary>{t.chartShowTable}</summary>
-                <div className="table-wrap" tabIndex={0} role="region" aria-label={t.chartShowTable}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Zeit</th>
-                        <th>Preis €/MWh</th>
-                        <th>A Laden kW</th>
-                        <th>A Entladen kW</th>
-                        <th>A Anfang kWh</th>
-                        <th>A Ende kWh</th>
-                        <th>A Marge €</th>
-                        <th>B Laden kW</th>
-                        <th>B Entladen kW</th>
-                        <th>B Anfang kWh</th>
-                        <th>B Ende kWh</th>
-                        <th>B Marge €</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ra.result.intervals.map((row, i) => (
-                        <tr key={row.time}>
-                          <td>{formatClock(row.time, lang)}</td>
-                          <td>{formatNumber(row.price_eur_mwh, lang)}</td>
-                          <td>{formatNumber(row.charge_kw, lang)}</td>
-                          <td>{formatNumber(row.discharge_kw, lang)}</td>
-                          <td>{formatNumber(row.start_kwh, lang)}</td>
-                          <td>{formatNumber(row.end_kwh, lang)}</td>
-                          <td>{formatMoney(row.margin_eur, lang)}</td>
-                          <td>
-                            {ra.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                              ? formatNumber(rb.result.intervals[i].charge_kw, lang)
-                              : "—"}
-                          </td>
-                          <td>
-                            {ra.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                              ? formatNumber(rb.result.intervals[i].discharge_kw, lang)
-                              : "—"}
-                          </td>
-                          <td>
-                            {ra.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                              ? formatNumber(rb.result.intervals[i].start_kwh, lang)
-                              : "—"}
-                          </td>
-                          <td>
-                            {ra.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                              ? formatNumber(rb.result.intervals[i].end_kwh, lang)
-                              : "—"}
-                          </td>
-                          <td>
-                            {ra.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                              ? formatMoney(rb.result.intervals[i].margin_eur, lang)
-                              : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              </section>
+
+              <section className="panel kpi-card kpi-diff">
+                <div className="kpi-head">
+                  <span className="kpi-diff-label">{t.refDiffTitle}</span>
+                  <button
+                    type="button"
+                    className="info-circle-btn"
+                    aria-label={t.resMethodTitle}
+                    aria-expanded={showMethodInfo}
+                    onClick={() => setShowMethodInfo((prev) => !prev)}
+                  >
+                    i
+                  </button>
                 </div>
-              </details>
-            </>
-          ) : (
-            <div className="empty">
-              <span>▥</span>
-              <b>{t.chartEmptyTitle}</b>
-              <p>{t.chartEmptyDesc}</p>
+                <div className="kpi-diff-val-row">
+                  <strong className="kpi-val">{difference !== null ? formatMoney(difference, lang) : "—"}</strong>
+                  {diffPercent !== null && (
+                    <span className={"pct-pill " + (diffPercent < 0 ? "neg" : "pos")}>
+                      {formatNumber(diffPercent, lang)} %
+                    </span>
+                  )}
+                </div>
+                <span className="kpi-sub">{t.refDiffSub}</span>
+                {showMethodInfo && <div className="kpi-method-tip">{t.resMethodBody}</div>}
+              </section>
             </div>
-          )}
-        </section>
+
+            <section className="panel ref-chart-card" id="fahrplan">
+              <div className="chart-header-row">
+                <div>
+                  <h2>{t.refScheduleTitle}</h2>
+                  <div className="chart-legend">
+                    <span>
+                      <i className="leg-dot leg-charge" /> {t.refChargeLegend}
+                    </span>
+                    <span>
+                      <i className="leg-dot leg-discharge" /> {t.refDischargeLegend}
+                    </span>
+                    <span>
+                      <i className="leg-line" /> {t.refPriceLegend}
+                    </span>
+                  </div>
+                </div>
+                <div className="chart-controls">
+                  <select
+                    aria-label={t.refTargetLabel}
+                    value={chartSlot}
+                    onChange={(e) => setChartSlot(e.target.value as "a" | "b" | "both")}
+                  >
+                    <option value="a">{t.resA}</option>
+                    {rb?.result && <option value="b">{t.resB}</option>}
+                    {ra?.result && rb?.result && ra.snapshot_id === rb.snapshot_id && (
+                      <option value="both">{t.refViewBoth}</option>
+                    )}
+                  </select>
+                  <div className="view-switch" role="group" aria-label={t.refScheduleTitle}>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === "chart"}
+                      onClick={() => setViewMode("chart")}
+                    >
+                      {t.refViewChart}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === "table"}
+                      onClick={() => setViewMode("table")}
+                    >
+                      {t.refViewTable}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {activeChartRun?.result ? (
+                <>
+                  {viewMode === "chart" && (
+                    <DispatchCharts
+                      points={fahrplanPoints}
+                      selected={selected}
+                      onSelect={setSelected}
+                      lang={lang}
+                      chargeLabel={t.refChargeLegend}
+                      dischargeLabel={t.refDischargeLegend}
+                      priceLabel={t.refPriceLegend}
+                      compareLabel={chartSlot === "both" ? t.refCompareLegend : undefined}
+                    />
+                  )}
+
+                  <input
+                    className="interval-slider"
+                    type="range"
+                    aria-label={t.chartSliderLabel}
+                    aria-valuetext={one ? formatClock(one.time, lang) : ""}
+                    min="0"
+                    max={activeChartRun.result.intervals.length - 1}
+                    value={selected}
+                    onChange={(e) => setSelected(Number(e.target.value))}
+                  />
+
+                  <div className="interval-detail" style={{ marginTop: 10 }}>
+                    <div>
+                      <small>{t.chartIntervalSel}</small>
+                      <strong>{one ? formatClock(one.time, lang) : "—"}</strong>
+                    </div>
+                    <div>
+                      <small>{t.refPriceLegend.toUpperCase()}</small>
+                      <strong>{one ? `${formatNumber(one.price_eur_mwh, lang)} €/MWh` : "—"}</strong>
+                    </div>
+                    <div>
+                      <small>{t.chartEnergyA}</small>
+                      <strong>{one ? `${formatNumber(one.end_kwh, lang)} kWh` : "—"}</strong>
+                    </div>
+                    <div>
+                      <small>{t.chartEnergyB}</small>
+                      <strong>{two ? `${formatNumber(two.end_kwh, lang)} kWh` : "—"}</strong>
+                    </div>
+                  </div>
+
+                  {(viewMode === "table" || ra?.result) && (
+                    <details open={viewMode === "table"}>
+                      <summary>{t.chartShowTable}</summary>
+                      <div className="table-wrap" tabIndex={0} role="region" aria-label={t.chartShowTable}>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Zeit</th>
+                              <th>Preis €/MWh</th>
+                              <th>A Laden kW</th>
+                              <th>A Entladen kW</th>
+                              <th>A Ende kWh</th>
+                              <th>A Marge €</th>
+                              <th>B Laden kW</th>
+                              <th>B Entladen kW</th>
+                              <th>B Ende kWh</th>
+                              <th>B Marge €</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {activeChartRun.result.intervals.map((row, i) => (
+                              <tr key={row.time}>
+                                <td>{formatClock(row.time, lang)}</td>
+                                <td>{formatNumber(row.price_eur_mwh, lang)}</td>
+                                <td>{formatNumber(row.charge_kw, lang)}</td>
+                                <td>{formatNumber(row.discharge_kw, lang)}</td>
+                                <td>{formatNumber(row.end_kwh, lang)}</td>
+                                <td>{formatMoney(row.margin_eur, lang)}</td>
+                                <td>
+                                  {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
+                                    ? formatNumber(rb.result.intervals[i].charge_kw, lang)
+                                    : "—"}
+                                </td>
+                                <td>
+                                  {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
+                                    ? formatNumber(rb.result.intervals[i].discharge_kw, lang)
+                                    : "—"}
+                                </td>
+                                <td>
+                                  {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
+                                    ? formatNumber(rb.result.intervals[i].end_kwh, lang)
+                                    : "—"}
+                                </td>
+                                <td>
+                                  {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
+                                    ? formatMoney(rb.result.intervals[i].margin_eur, lang)
+                                    : "—"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  )}
+                </>
+              ) : (
+                <div className="empty">
+                  <span>▥</span>
+                  <b>{t.chartEmptyTitle}</b>
+                  <p>{t.chartEmptyDesc}</p>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
 
         <section className="panel history" id="historie">
           <div className="section-top">
@@ -854,7 +1046,7 @@ export default function Home() {
                   </tr>
                 </thead>
                 <tbody>
-                  {runs.map((r) => (
+                  {(showAllRuns ? runs : runs.slice(0, 6)).map((r) => (
                     <tr key={r.id}>
                       <td className="mono">{r.id.slice(0, 8)}</td>
                       <td>{formatNumber(Number(r.reserve_soc) * 100, lang)} %</td>
@@ -893,6 +1085,23 @@ export default function Home() {
                   ))}
                 </tbody>
               </table>
+              {runs.length > 6 && (
+                <div style={{ marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setShowAllRuns((prev) => !prev)}
+                  >
+                    {showAllRuns
+                      ? lang === "en"
+                        ? "Show latest 6 runs"
+                        : "Nur letzte 6 anzeigen"
+                      : lang === "en"
+                        ? `Show all ${runs.length} runs`
+                        : `Alle ${runs.length} Berechnungen anzeigen`}
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <p>{t.histEmpty}</p>

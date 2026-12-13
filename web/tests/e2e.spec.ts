@@ -71,16 +71,16 @@ test("language switch DE <-> EN formats EUR and toggles simulator controls clean
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.getByRole("button", { name: "EN", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Scenarios Compared\./i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Scenario Comparison/i })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.getByRole("button", { name: "Resume auto-poll", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "DE", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Szenarien im Vergleich\./i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Szenariovergleich/i })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("Apache ECharts renders 3 dispatch panels, ESP32 telemetry filter works, and /workspace translates to EN", async ({
+test("Apache ECharts renders dual-axis Fahrplan chart, ESP32 telemetry filter works, and /workspace translates to EN", async ({
   page,
   context,
 }) => {
@@ -104,7 +104,7 @@ test("Apache ECharts renders 3 dispatch panels, ESP32 telemetry filter works, an
 
   await page.goto("/");
   await page.getByRole("button", { name: /Optimierung starten/ }).click();
-  await expect(page.locator(".echarts-box svg")).toHaveCount(3, { timeout: 20000 });
+  await expect(page.locator(".echarts-box svg")).toHaveCount(1, { timeout: 20000 });
 
   await page.getByRole("combobox", { name: "Quelle" }).selectOption("esp32_ina226");
   await expect(page.getByText(/4,05 V/)).toBeVisible({ timeout: 10000 });
