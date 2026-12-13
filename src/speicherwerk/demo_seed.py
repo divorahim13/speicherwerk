@@ -69,8 +69,20 @@ def seed_demo_workspace(db: Session, workspace_id: str) -> None:
     )
 
     seeded_days: list[tuple[date, str, tuple[_PricePoint, ...]]] = []
-    for day, offset in ((date(2026, 12, 12), Decimal("4.00")), (date(2026, 12, 13), Decimal(0))):
-        points = _demo_price_curve(day, offset)
+    for day, peak_bonus in (
+        (date(2026, 12, 12), Decimal("14.00")),
+        (date(2026, 12, 13), Decimal(0)),
+    ):
+        points = _demo_price_curve(day, Decimal(0))
+        if peak_bonus:
+            points = tuple(
+                _PricePoint(
+                    start_utc=p.start_utc,
+                    price_eur_mwh=p.price_eur_mwh
+                    + (peak_bonus if p.price_eur_mwh > 100 else Decimal(0)),
+                )
+                for p in points
+            )
         checksum = sha256(
             json.dumps(
                 [day.isoformat(), [[p.start_utc.isoformat(), str(p.price_eur_mwh)] for p in points]]

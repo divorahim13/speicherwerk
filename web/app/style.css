@@ -51,4 +51,5 @@ header>a{color:#245b40;font-size:12px;font-weight:700;text-decoration:underline;
 .quick-kpi small{display:block;font-size:9px;font-weight:700;letter-spacing:1px;color:#52675a}
 .quick-kpi strong{display:block;font-size:22px;font-weight:800;color:#142333;margin-top:4px}
 .quick-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+input[type="file"]{padding:8px 12px}
 @media(max-width:700px){.quick-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}

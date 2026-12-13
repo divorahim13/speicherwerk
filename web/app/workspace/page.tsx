@@ -787,7 +787,7 @@ export default function WorkspacePage() {
                           .filter((r) => r.status === "succeeded")
                           .map((r) => (
                             <option key={r.id} value={r.id}>
-                              {r.id.slice(0, 8)} · {r.margin_eur} €
+                              {r.id.slice(0, 8)} · {formatMoney(r.margin_eur ?? "0", lang)}
                             </option>
                           ))}
                       </select>
@@ -800,7 +800,7 @@ export default function WorkspacePage() {
                           .filter((r) => r.status === "succeeded")
                           .map((r) => (
                             <option key={r.id} value={r.id}>
-                              {r.id.slice(0, 8)} · {r.margin_eur} €
+                              {r.id.slice(0, 8)} · {formatMoney(r.margin_eur ?? "0", lang)}
                             </option>
                           ))}
                       </select>
