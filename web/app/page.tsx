@@ -110,6 +110,7 @@ export default function Home() {
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
   const [showMethodInfo, setShowMethodInfo] = useState(false);
   const [showTelemetryMore, setShowTelemetryMore] = useState(false);
+  const [showSmardPicker, setShowSmardPicker] = useState(false);
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -445,6 +446,19 @@ export default function Home() {
         <section className="sw-hero-row">
           <div>
             <h1>{t.refTitle}</h1>
+            <p className="sw-hero-sub">
+              <b>
+                {!authSession
+                  ? t.authCheckingLead
+                  : authSession.authenticated
+                    ? t.authNoticeLead
+                    : t.noticeLead}
+              </b>{" "}
+              <span>
+                {!authSession ? " " : authSession.authenticated ? t.authNoticeText : t.noticeText}
+              </span>
+              <a href="/workspace">{t.workspaceLink} ↗</a>
+            </p>
           </div>
           <div className="sw-hero-actions">
             <span className="sw-date-pill">
@@ -461,22 +475,6 @@ export default function Home() {
             )}
           </div>
         </section>
-
-        <div className="notice sw-compact-notice">
-          <b>
-            {!authSession
-              ? t.authCheckingLead
-              : authSession.authenticated
-                ? t.authNoticeLead
-                : t.noticeLead}
-          </b>{" "}
-          <span>
-            {!authSession ? " " : authSession.authenticated ? t.authNoticeText : t.noticeText}
-          </span>
-          <a href="/workspace" style={{ color: "#14532d", fontWeight: 700 }}>
-            {t.workspaceLink} ↗
-          </a>
-        </div>
 
         {error && (
           <div className="error" role="alert">
@@ -537,6 +535,19 @@ export default function Home() {
             </div>
 
             <div className="bess-actions">
+              <select
+                className="bess-source-compact"
+                aria-label={t.simSourceFilter}
+                value={telemetrySourceFilter}
+                onChange={(e) => {
+                  setTelemetrySourceFilter(e.target.value);
+                  setSimHistoryIdx(null);
+                }}
+              >
+                <option value="">{t.simSourceAll}</option>
+                <option value="simulated">{t.simSourceSim}</option>
+                <option value="esp32_ina226">{t.simSourceEsp32}</option>
+              </select>
               <button
                 type="button"
                 className="bess-icon-btn"
@@ -559,34 +570,14 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="bess-footer-bar">
-            <span className="bess-note">{t.simDesc}</span>
-            <div className="bess-inline-controls">
-              <label className="bess-source-label">
-                <span>{t.simSourceFilter}</span>
-                <select
-                  aria-label={t.simSourceFilter}
-                  value={telemetrySourceFilter}
-                  onChange={(e) => {
-                    setTelemetrySourceFilter(e.target.value);
-                    setSimHistoryIdx(null);
-                  }}
-                >
-                  <option value="">{t.simSourceAll}</option>
-                  <option value="simulated">{t.simSourceSim}</option>
-                  <option value="esp32_ina226">{t.simSourceEsp32}</option>
-                </select>
-              </label>
+          {showTelemetryMore && (
+            <div className="bess-drawer">
+              <span className="bess-note">{t.simDesc}</span>
               <button type="button" className="bess-ghost-btn" onClick={() => void pollTelemetry()}>
                 {t.simStep}
               </button>
-            </div>
-          </div>
-
-          {showTelemetryMore && (
-            <div className="bess-drawer">
               <label className="sim-inline-label">
-                <span>{t.simSpeed}</span>
+                <span style={{ color: "#d9f2e4" }}>{t.simSpeed}</span>
                 <select
                   aria-label={t.simSpeed}
                   value={simSpeed}
@@ -598,7 +589,7 @@ export default function Home() {
                 </select>
               </label>
               {historySamples.length > 1 && (
-                <div className="sim-history" style={{ flex: "1 1 280px", marginTop: 0 }}>
+                <div className="sim-history" style={{ flex: "1 1 240px", marginTop: 0 }}>
                   <label style={{ margin: 0, color: "#e6f4e5" }} htmlFor="sim-history-range">
                     {t.simHistoryLabel} ({simHistoryIdx === null ? historySamples.length : simHistoryIdx + 1}/
                     {historySamples.length})
@@ -657,31 +648,44 @@ export default function Home() {
               </select>
             </label>
 
-            <label>
-              {t.refZoneLabel} <span>DE-LU</span>
-              <select
-                value={snapshotId || catalog?.snapshots[0]?.id || ""}
-                onChange={(e) => setSnapshotId(e.target.value)}
+            <div className="zone-label-row">
+              <label htmlFor="ref-snapshot-select" style={{ margin: 0 }}>
+                {t.refZoneLabel}
+              </label>
+              <button
+                type="button"
+                className="smard-mini-toggle"
+                aria-expanded={showSmardPicker}
+                onClick={() => setShowSmardPicker((prev) => !prev)}
               >
-                {catalog?.snapshots.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.day} · {x.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="smard-row">
-              <input
-                type="date"
-                aria-label={t.smardOverline}
-                value={smardDay}
-                onChange={(e) => setSmardDay(e.target.value)}
-              />
-              <button type="button" disabled={smardBusy} onClick={() => void loadSmard()}>
-                {smardBusy ? t.smardLoading : t.smardBtn}
+                DE-LU · SMARD ▾
               </button>
             </div>
+            <select
+              id="ref-snapshot-select"
+              value={snapshotId || catalog?.snapshots[0]?.id || ""}
+              onChange={(e) => setSnapshotId(e.target.value)}
+            >
+              {catalog?.snapshots.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.day} · {x.label}
+                </option>
+              ))}
+            </select>
+
+            {showSmardPicker && (
+              <div className="smard-row">
+                <input
+                  type="date"
+                  aria-label={t.smardOverline}
+                  value={smardDay}
+                  onChange={(e) => setSmardDay(e.target.value)}
+                />
+                <button type="button" disabled={smardBusy} onClick={() => void loadSmard()}>
+                  {smardBusy ? t.smardLoading : t.smardBtn}
+                </button>
+              </div>
+            )}
             {smardStatus && <div className="field-note">{smardStatus}</div>}
 
             <div className="reserve-header">
@@ -866,7 +870,7 @@ export default function Home() {
 
             <section className="panel ref-chart-card" id="fahrplan">
               <div className="chart-header-row">
-                <div>
+                <div className="chart-title-inline">
                   <h2>{t.refScheduleTitle}</h2>
                   <div className="chart-legend">
                     <span>
@@ -937,23 +941,20 @@ export default function Home() {
                     onChange={(e) => setSelected(Number(e.target.value))}
                   />
 
-                  <div className="interval-detail" style={{ marginTop: 10 }}>
-                    <div>
-                      <small>{t.chartIntervalSel}</small>
-                      <strong>{one ? formatClock(one.time, lang) : "—"}</strong>
-                    </div>
-                    <div>
-                      <small>{t.refPriceLegend.toUpperCase()}</small>
-                      <strong>{one ? `${formatNumber(one.price_eur_mwh, lang)} €/MWh` : "—"}</strong>
-                    </div>
-                    <div>
-                      <small>{t.chartEnergyA}</small>
-                      <strong>{one ? `${formatNumber(one.end_kwh, lang)} kWh` : "—"}</strong>
-                    </div>
-                    <div>
-                      <small>{t.chartEnergyB}</small>
-                      <strong>{two ? `${formatNumber(two.end_kwh, lang)} kWh` : "—"}</strong>
-                    </div>
+                  <div className="compact-interval-bar">
+                    <span>
+                      <b>{one ? formatClock(one.time, lang) : "—"}</b> ·{" "}
+                      {one ? `${formatNumber(one.price_eur_mwh, lang)} €/MWh` : "—"}
+                    </span>
+                    <span>
+                      A: <b>{one ? `${formatNumber(one.end_kwh, lang)} kWh` : "—"}</b>
+                      {two ? (
+                        <>
+                          {" "}
+                          · B: <b>{formatNumber(two.end_kwh, lang)} kWh</b>
+                        </>
+                      ) : null}
+                    </span>
                   </div>
 
                   {(viewMode === "table" || ra?.result) && (

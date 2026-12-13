@@ -76,7 +76,7 @@ export default function DispatchCharts({
         stack: "power",
         yAxisIndex: 0,
         data: chargeBars,
-        barMaxWidth: 8,
+        barMaxWidth: 6,
         itemStyle: { color: "#4cb050", borderRadius: [2, 2, 0, 0] },
       },
       {
@@ -85,7 +85,7 @@ export default function DispatchCharts({
         stack: "power",
         yAxisIndex: 0,
         data: dischargeBars,
-        barMaxWidth: 8,
+        barMaxWidth: 6,
         itemStyle: { color: "#3b82f6", borderRadius: [0, 0, 2, 2] },
       },
       {
@@ -131,7 +131,7 @@ export default function DispatchCharts({
     chart.setOption(
       {
         animation: false,
-        grid: { left: 48, right: 54, top: 34, bottom: 28 },
+        grid: { left: 42, right: 48, top: 26, bottom: 24 },
         tooltip: {
           trigger: "axis",
           axisPointer: { type: "shadow" },
