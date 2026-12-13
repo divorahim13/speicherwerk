@@ -32,5 +32,8 @@ header>a{color:#245b40;font-size:12px;font-weight:700;text-decoration:underline;
 .smard-row input[type="date"]{flex:1 1 120px;min-width:0;max-width:100%;margin-top:0;height:38px}
 .smard-row button{width:auto;max-width:100%;height:38px;padding:0 12px;border-radius:6px;background:#eef6ec;border:1px solid #9dc398;color:#154229;font:700 12px "Segoe UI",sans-serif}
 .sim-inline-label{margin:0;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;flex-wrap:wrap}
+.header-logout{height:34px;padding:0 12px;border-radius:6px;border:1px solid #194a38;background:#fff;color:#194a38;font:700 11px "Segoe UI",sans-serif}
+.header-logout:hover{background:#eef6ec}
+.header-signin{color:#194a38;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .sim-history{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;max-width:100%}
 .sim-history input[type="range"]{flex:1 1 120px;min-width:0;max-width:100%;height:36px;margin:0;padding:0;accent-color:#194a38}

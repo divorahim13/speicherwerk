@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { performLogout, readCsrfCookie } from "../authClient";
 import { COPY, formatMoney, type Lang } from "../i18n";
 
 type Workspace = { id: string; name: string; role: string };
@@ -107,14 +108,10 @@ const defaults = {
   degradation_eur_mwh: "10",
 };
 
-function csrf() {
-  return document.cookie.split("; ").find((c) => c.startsWith("sw_csrf="))?.slice(8) ?? "";
-}
-
 async function call<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.method && options.method !== "GET") {
-    headers.set("x-csrf-token", decodeURIComponent(csrf()));
+    headers.set("x-csrf-token", decodeURIComponent(readCsrfCookie()));
   }
   const response = await fetch(url, {
     ...options,
@@ -344,8 +341,12 @@ export default function WorkspacePage() {
 
   const logout = () =>
     perform(async () => {
-      await call("/auth/logout", { method: "POST" });
+      const oidcLogoutUrl = await performLogout();
       setActive("");
+      if (oidcLogoutUrl) {
+        window.location.assign(oidcLogoutUrl);
+        return;
+      }
       await loadIdentity();
     });
 

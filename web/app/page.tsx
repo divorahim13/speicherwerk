@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { fetchAuthSession, performLogout, type AuthSession } from "./authClient";
 import DispatchCharts from "./components/DispatchCharts";
 import { COPY, formatClock, formatMoney, formatNumber, type Lang } from "./i18n";
 
@@ -53,65 +54,6 @@ type TelemetryHistory = {
   samples: TelemetrySample[];
 };
 
-function linePath(values: number[], min: number, max: number) {
-  return values
-    .map(
-      (v, i) =>
-        `${i === 0 ? "M" : "L"} ${((i * 1000) / Math.max(1, values.length - 1)).toFixed(2)} ${(
-          70 -
-          ((v - min) * 60) / (max - min || 1)
-        ).toFixed(2)}`,
-    )
-    .join(" ");
-}
-
-function Chart({
-  title,
-  unit,
-  valuesA,
-  valuesB,
-  selected,
-  lang,
-}: {
-  title: string;
-  unit: string;
-  valuesA: number[];
-  valuesB?: number[];
-  selected: number;
-  lang: Lang;
-}) {
-  const vals = [...valuesA, ...(valuesB ?? [])];
-  const min = Math.min(...vals, 0);
-  const max = Math.max(...vals, 1);
-  return (
-    <div className="chart-row">
-      <div className="chart-title">
-        <b>{title}</b>
-        <span>
-          {formatNumber(min, lang)}–{formatNumber(max, lang)} {unit} · A ━ {valuesB ? " · B ┅" : ""}
-        </span>
-      </div>
-      <svg
-        viewBox="0 0 1000 80"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={title + (lang === "de" ? " – Werte in der Tabelle" : " – values in table")}
-      >
-        <path className="chart-grid" d="M0 40H1000" />
-        <line
-          className="chart-marker"
-          x1={(selected * 1000) / Math.max(1, valuesA.length - 1)}
-          x2={(selected * 1000) / Math.max(1, valuesA.length - 1)}
-          y1="0"
-          y2="80"
-        />
-        <path className="chart-a" d={linePath(valuesA, min, max)} />
-        {valuesB && <path className="chart-b" d={linePath(valuesB, min, max)} />}
-      </svg>
-    </div>
-  );
-}
-
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) {
@@ -143,6 +85,28 @@ export default function Home() {
   const [smardDay, setSmardDay] = useState("2026-12-13");
   const [smardBusy, setSmardBusy] = useState(false);
   const [smardStatus, setSmardStatus] = useState("");
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+
+  useEffect(() => {
+    void fetchAuthSession().then(setAuthSession).catch(() => {});
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      const oidcLogoutUrl = await performLogout();
+      if (oidcLogoutUrl) {
+        window.location.assign(oidcLogoutUrl);
+        return;
+      }
+      setAuthSession({
+        authenticated: false,
+        login_available: authSession?.login_available ?? false,
+        workspaces: [],
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Logout failed");
+    }
+  };
 
   useEffect(() => {
     const saved = localStorage.getItem("sw-lang");
@@ -366,6 +330,17 @@ export default function Home() {
           </div>
           <div className="header-actions">
             <a href="/workspace">{t.workspaceLink} ↗</a>
+            {authSession?.authenticated ? (
+              <button type="button" className="header-logout" onClick={() => void handleLogout()}>
+                {t.authSignOut}
+              </button>
+            ) : (
+              authSession?.login_available && (
+                <a className="header-signin" href="/auth/login">
+                  {t.authSignIn} ↗
+                </a>
+              )
+            )}
             <div className="lang-switch" role="group" aria-label="Language">
               <button type="button" aria-pressed={lang === "de"} onClick={() => setLang("de")}>
                 DE

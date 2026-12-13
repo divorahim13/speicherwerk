@@ -6,7 +6,7 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from uuid import uuid4
 
 from authlib.integrations.starlette_client import OAuth
@@ -145,7 +145,7 @@ async def callback(request: Request) -> Response:
         )
     target = os.environ["SW_APP_ORIGIN"].rstrip("/")
     secure = target.startswith("https://")
-    response = RedirectResponse(target + "/")
+    response = RedirectResponse(target + "/workspace")
     response.set_cookie(
         "sw_session", session, httponly=True, secure=secure, samesite="lax", max_age=28800, path="/"
     )
@@ -274,4 +274,10 @@ def logout(request: Request) -> Response:
     response = Response(status_code=204)
     response.delete_cookie("sw_session", path="/")
     response.delete_cookie("sw_csrf", path="/")
+    issuer = os.environ.get("SW_OIDC_ISSUER", "").rstrip("/")
+    client_id = os.environ.get("SW_OIDC_CLIENT_ID", "")
+    app_origin = os.environ.get("SW_APP_ORIGIN", "").rstrip("/")
+    if issuer.endswith(".auth0.com") and client_id and app_origin:
+        query = urlencode({"client_id": client_id, "returnTo": app_origin})
+        response.headers["x-oidc-logout-url"] = f"{issuer}/v2/logout?{query}"
     return response

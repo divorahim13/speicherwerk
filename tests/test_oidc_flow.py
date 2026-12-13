@@ -170,11 +170,14 @@ def test_oidc_login_pkce_session_and_logout(monkeypatch, tmp_path):
             callback = urlsplit(response.headers["location"])
             completed = client.get(callback.path + "?" + callback.query, follow_redirects=False)
             assert completed.status_code in (302, 307)
+            assert completed.headers["location"].endswith("/workspace")
             assert "HttpOnly" in completed.headers.get_list("set-cookie")[0]
             user = client.get("/auth/session").json()
             assert user["authenticated"] and user["subject"] == "oidc-test-user"
             csrf = client.cookies.get("sw_csrf")
-            assert client.post("/auth/logout", headers={"x-csrf-token": csrf}).status_code == 204
+            logout_res = client.post("/auth/logout", headers={"x-csrf-token": csrf})
+            assert logout_res.status_code == 204
+            assert "x-oidc-logout-url" not in logout_res.headers
             assert not client.get("/auth/session").json()["authenticated"]
     finally:
         server.should_exit = True

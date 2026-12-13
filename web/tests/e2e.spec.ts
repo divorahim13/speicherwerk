@@ -112,5 +112,11 @@ test("Apache ECharts renders 3 dispatch panels, ESP32 telemetry filter works, an
   await page.getByRole("combobox", { name: "Workspace", exact: true }).selectOption("e2e-test");
   await expect(page.getByRole("button", { name: "Fetch SMARD DE-LU", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start optimisation", exact: true })).toBeVisible();
+
+  // Dashboard `/` also exposes Sign out button when authenticated and revokes session
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
