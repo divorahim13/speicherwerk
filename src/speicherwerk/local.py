@@ -152,6 +152,10 @@ async def local_only(
     try:
         response = await call_next(request)
         status = response.status_code
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if request.url.path.startswith(("/auth/", "/v1/private/")):
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault("Pragma", "no-cache")
         return response
     finally:
         route = getattr(request.scope.get("route"), "path", "unmatched")

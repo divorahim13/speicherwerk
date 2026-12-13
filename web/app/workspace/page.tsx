@@ -464,6 +464,11 @@ export default function WorkspacePage() {
                 </div>
                 <span className="badge soft">{role ?? t.wsNoneSelected}</span>
               </div>
+              {identity.workspaces.length === 0 && (
+                <div className="notice" role="status">
+                  {t.wsEmptyOrgsHint}
+                </div>
+              )}
               <label>
                 {t.wsOrgLabel}
                 <select

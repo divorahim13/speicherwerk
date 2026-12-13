@@ -351,7 +351,7 @@ export default function Home() {
               </button>
             </div>
             <span className="env">
-              <i /> {t.localBadge}
+              <i /> {authSession?.authenticated ? t.authSignedIn : t.localBadge}
             </span>
           </div>
         </header>
@@ -368,13 +368,13 @@ export default function Home() {
             <p>{t.heroDesc}</p>
           </div>
           <div className="hero-id">
-            01 <span>/ ANALYSE</span>
+            01 <span>{t.heroStepLabel}</span>
           </div>
         </section>
 
         <div className="notice">
-          <b>{t.noticeLead}</b>
-          <span>{t.noticeText}</span>
+          <b>{authSession?.authenticated ? t.authNoticeLead : t.noticeLead}</b>
+          <span>{authSession?.authenticated ? t.authNoticeText : t.noticeText}</span>
           <a href="/workspace" style={{ color: "#194a38", fontWeight: 700 }}>
             {t.workspaceLink} ↗
           </a>
@@ -385,7 +385,7 @@ export default function Home() {
           </div>
         )}
 
-        <section className="panel simulator" aria-label="Batteriesimulator">
+        <section className="panel simulator" aria-label={t.simTitle}>
           <div className="section-top">
             <div>
               <div className="overline">{t.simOverline}</div>

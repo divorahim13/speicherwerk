@@ -285,4 +285,8 @@ def test_drain_pending_and_embedded_worker_hook(monkeypatch):
     monkeypatch.setenv("SW_EMBEDDED_WORKER", "1")
     monkeypatch.setenv("SW_AUTO_SEED", "1")
     with TestClient(app) as client:
+        res = client.get("/auth/session")
+        assert res.status_code == 200
+        assert res.headers.get("cache-control") == "no-store"
+        assert res.headers.get("x-content-type-options") == "nosniff"
         assert client.get("/healthz").status_code == 200
