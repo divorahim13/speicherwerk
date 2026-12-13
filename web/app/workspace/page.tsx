@@ -95,6 +95,24 @@ function inspectCsvText(rawText: string): CsvPreviewSummary {
   return { rowCount, negativeCount, issues };
 }
 
+function pickConsecutiveSnapshotIds(snaps: Snapshot[]): string[] {
+  if (snaps.length === 0) return [];
+  const sorted = [...snaps].sort((a, b) => a.day.localeCompare(b.day));
+  let best: string[] = [sorted[0].id];
+  let current: string[] = [sorted[0].id];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prevMs = Date.parse(`${sorted[i - 1].day}T00:00:00Z`);
+    const nextMs = Date.parse(`${sorted[i].day}T00:00:00Z`);
+    if (nextMs - prevMs === 86_400_000) {
+      current.push(sorted[i].id);
+    } else if (nextMs !== prevMs) {
+      current = [sorted[i].id];
+    }
+    if (current.length > best.length) best = [...current];
+  }
+  return best.slice(0, 31);
+}
+
 const defaults = {
   capacity_kwh: "100",
   charge_kw: "100",
@@ -139,6 +157,8 @@ export default function WorkspacePage() {
   const [name, setName] = useState("");
   const [assetName, setAssetName] = useState("Standard-Speicher 100 kWh");
   const [showTeamSettings, setShowTeamSettings] = useState(false);
+  const [quickRunning, setQuickRunning] = useState(false);
+  const resultsRef = useRef<HTMLElement | null>(null);
   const autoCreateAttempted = useRef(false);
   const [config, setConfig] = useState<Record<string, string>>(defaults);
   const [day, setDay] = useState("2026-12-13");
@@ -201,6 +221,10 @@ export default function WorkspacePage() {
     setRuns(r);
     setAsset((prev) => (prev && a.some((x) => x.id === prev) ? prev : (a[0]?.id ?? "")));
     setSnapshot((prev) => (prev && s.some((x) => x.id === prev) ? prev : (s[0]?.id ?? "")));
+    const autoBt = pickConsecutiveSnapshotIds(s);
+    setBacktestIds((prev) =>
+      prev.length > 0 && prev.every((id) => s.some((x) => x.id === id)) ? prev : autoBt,
+    );
     if (role === "owner") {
       const m = await call<Member[]>(base + "/members");
       if (currentBase.current === base) setMembers(m);
@@ -373,7 +397,7 @@ export default function WorkspacePage() {
 
   const start = () =>
     perform(async () => {
-      if (!asset || !snapshot) throw new Error("Bitte wählen Sie Speicher und Daten.");
+      if (!asset || !snapshot) throw new Error(t.wsErrNeedAssetData);
       await call(base + "/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
@@ -384,8 +408,57 @@ export default function WorkspacePage() {
           strategy,
         }),
       });
-      setMessage("Berechnung gestartet.");
+      setMessage(t.wsRunStartedMsg);
       await refresh();
+    });
+
+  const runQuickDemo = () =>
+    perform(async () => {
+      if (!base) return;
+      setQuickRunning(true);
+      try {
+        let targetAssetId = asset || (assets[0]?.id ?? "");
+        if (!targetAssetId) {
+          const created = await call<{ id: string }>(base + "/assets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: assetName.trim() || "Standard-Speicher 100 kWh",
+              config,
+            }),
+          });
+          targetAssetId = created.id;
+        }
+        let targetSnapId = snapshot || (snapshots.find((s) => s.allow_export)?.id ?? snapshots[0]?.id ?? "");
+        if (!targetSnapId) {
+          const imported = await call<{ id: string }>(
+            base + "/imports/smard?day=" + encodeURIComponent(day) + "&allow_export=true",
+            { method: "POST" },
+          );
+          targetSnapId = imported.id;
+        }
+        const existingForSnap = runs.filter(
+          (r) => r.snapshot_id === targetSnapId && r.status === "succeeded",
+        );
+        const reservesToRun = existingForSnap.length < 2 ? ["0.1", "0.3"] : [String(Number(reserve) / 100)];
+        for (const resVal of reservesToRun) {
+          await call(base + "/runs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+            body: JSON.stringify({
+              asset_id: targetAssetId,
+              snapshot_id: targetSnapId,
+              reserve_soc: resVal,
+              strategy,
+            }),
+          });
+        }
+        await refresh();
+        setMessage(t.wsQuickDone);
+        resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } finally {
+        setQuickRunning(false);
+      }
     });
 
   const logout = () =>
@@ -427,7 +500,7 @@ export default function WorkspacePage() {
   const startBacktest = () =>
     perform(async () => {
       if (!asset || backtestIds.length === 0) {
-        throw new Error("Speicher und zusammenhängende Markttage auswählen.");
+        throw new Error(t.wsErrNeedBacktestDays);
       }
       await call(base + "/backtests", {
         method: "POST",
@@ -439,7 +512,7 @@ export default function WorkspacePage() {
           strategy,
         }),
       });
-      setMessage("Backtest gestartet.");
+      setMessage(t.wsBtStartedMsg);
       await refresh();
     });
 
@@ -656,217 +729,52 @@ export default function WorkspacePage() {
 
             {active && (
               <>
-                <div className="private-grid">
-                  <section className="panel">
-                    <div className="overline">{t.wsAssetOverline}</div>
-                    <h2>{t.wsAssetTitle}</h2>
-                    <p>{t.wsAssetDesc}</p>
-                    <label>
-                      {t.wsAssetLabel}
-                      <input value={assetName} onChange={(e) => setAssetName(e.target.value)} />
-                    </label>
-                    <div className="param-grid">
-                      {Object.entries(config).map(([key, value]) => (
-                        <label key={key}>
-                          {key.replaceAll("_", " ")}
-                          <input
-                            value={value}
-                            inputMode="decimal"
-                            onChange={(e) => setConfig({ ...config, [key]: e.target.value })}
-                          />
-                        </label>
-                      ))}
+                <section className="panel quick-demo-panel">
+                  <div className="overline">{t.wsQuickOverline}</div>
+                  <h2>{t.wsQuickTitle}</h2>
+                  <p>{t.wsQuickDesc}</p>
+                  <div className="quick-kpis">
+                    <div className="quick-kpi">
+                      <small>{t.wsStatAssets}</small>
+                      <strong>{assets.length}</strong>
                     </div>
+                    <div className="quick-kpi">
+                      <small>{t.wsStatDays}</small>
+                      <strong>{snapshots.length}</strong>
+                    </div>
+                    <div className="quick-kpi">
+                      <small>{t.wsStatRuns}</small>
+                      <strong>{runs.length}</strong>
+                    </div>
+                    <div className="quick-kpi">
+                      <small>{t.wsStatBacktests}</small>
+                      <strong>{backtests.length}</strong>
+                    </div>
+                  </div>
+                  <div className="quick-actions">
                     <button
+                      type="button"
                       className="small-button"
-                      disabled={role === "viewer"}
-                      onClick={createAsset}
+                      disabled={role === "viewer" || quickRunning}
+                      onClick={() => void runQuickDemo()}
                     >
-                      {t.wsSaveAsset}
+                      {quickRunning ? t.wsQuickRunning : t.wsQuickBtn}
                     </button>
-                  </section>
-
-                  <section className="panel">
-                    <div className="overline">{t.wsDataOverline}</div>
-                    <h2>{t.wsDataTitle}</h2>
-                    <p>{t.wsDataDesc}</p>
-                    <label>
-                      {t.wsDayLabel}
-                      <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-                    </label>
-                    <label>
-                      {t.wsFileLabel}
-                      <input
-                        type="file"
-                        accept=".csv,text/csv"
-                        onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
-                      />
-                    </label>
-                    {csvSummary && (
-                      <div className="csv-preview" role="region" aria-label={t.wsPreviewTitle}>
-                        <strong>{t.wsPreviewTitle}</strong>
-                        <p style={{ margin: "6px 0 0" }}>
-                          {csvSummary.rowCount} {t.wsPreviewRows} · {t.wsPreviewNeg}:{" "}
-                          {csvSummary.negativeCount} · {t.wsPreviewIssues}:{" "}
-                          {csvSummary.issues.length}
-                        </p>
-                        {csvSummary.issues.length === 0 ? (
-                          <p style={{ color: "#245b37", margin: "6px 0 0" }}>{t.wsPreviewOk}</p>
-                        ) : (
-                          <>
-                            <ul className="csv-issues">
-                              {csvSummary.issues.map((issue) => (
-                                <li key={issue}>{issue}</li>
-                              ))}
-                            </ul>
-                            <label>
-                              {t.wsPreviewEditLabel}
-                              <textarea
-                                rows={5}
-                                value={csvText}
-                                onChange={(e) => setCsvText(e.target.value)}
-                              />
-                            </label>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={allowExport}
-                        onChange={(e) => setAllowExport(e.target.checked)}
-                      />{" "}
-                      {t.wsAllowExport}
-                    </label>
-                    <div className="inline" style={{ flexWrap: "wrap" }}>
-                      <button
-                        className="small-button"
-                        disabled={role === "viewer"}
-                        onClick={upload}
-                      >
-                        {t.wsUploadBtn}
-                      </button>
+                    {runs.some((r) => r.status === "succeeded") && (
                       <button
                         type="button"
-                        className="small-button"
-                        disabled={role === "viewer"}
-                        onClick={() => void uploadSmard()}
+                        className="secondary-button"
+                        onClick={() =>
+                          resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                        }
                       >
-                        {t.wsSmardImportBtn}
+                        {t.wsQuickScrollBtn}
                       </button>
-                    </div>
-                    <div className="method">{t.wsCsvColumnsNote}</div>
-                    <h3>{t.wsImportedTitle}</h3>
-                    <ul>
-                      {snapshots.map((s) => (
-                        <li key={s.id}>
-                          {s.day} · {s.source} ·{" "}
-                          {s.allow_export ? t.wsExportAllowed : t.wsExportBlocked}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                </div>
-
-                <section className="panel">
-                  <div className="overline">{t.wsRunOverline}</div>
-                  <h2>{t.wsRunTitle}</h2>
-                  <div className="private-grid">
-                    <label>
-                      {t.wsRunAssetLabel}
-                      <select value={asset} onChange={(e) => setAsset(e.target.value)}>
-                        <option value="">{t.wsSelectPrompt}</option>
-                        {assets.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} · Version {a.revision}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      {t.wsRunDataLabel}
-                      <select value={snapshot} onChange={(e) => setSnapshot(e.target.value)}>
-                        <option value="">{t.wsSelectPrompt}</option>
-                        {snapshots.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.day} · {s.source}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      {t.wsRunReserveLabel}
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={reserve}
-                        onChange={(e) => setReserve(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      {t.wsRunStrategyLabel}
-                      <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
-                        <option value="milp">{t.wsStratMilp}</option>
-                        <option value="rule_based">{t.wsStratRule}</option>
-                        <option value="idle">{t.wsStratIdle}</option>
-                      </select>
-                    </label>
-                  </div>
-                  <button className="small-button" disabled={role === "viewer"} onClick={start}>
-                    {t.wsRunStartBtn}
-                  </button>
-                  <h3>{t.wsRunsTitle}</h3>
-                  <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsRunsTitle}>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>{t.wsColId}</th>
-                          <th>{t.wsColStatus}</th>
-                          <th>{t.wsColMargin}</th>
-                          <th>{t.wsColAction}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {runs.map((r) => (
-                          <tr key={r.id}>
-                            <td>{r.id.slice(0, 8)}</td>
-                            <td>{r.status}</td>
-                            <td>{r.margin_eur !== null ? formatMoney(r.margin_eur, lang) : "—"}</td>
-                            <td>
-                              {r.status === "succeeded" &&
-                                snapshots.find((s) => s.id === r.snapshot_id)?.allow_export && (
-                                  <>
-                                    <a href={base + "/runs/" + r.id + "/export/csv"}>CSV</a>
-                                    {" · "}
-                                    <a href={base + "/runs/" + r.id + "/export/pdf"}>PDF</a>
-                                  </>
-                                )}
-                              {["running", "queued"].includes(r.status) && role !== "viewer" && (
-                                <button
-                                  className="text-button"
-                                  onClick={() =>
-                                    void perform(async () => {
-                                      await call(base + "/runs/" + r.id + "/cancel", {
-                                        method: "POST",
-                                      });
-                                      await refresh();
-                                    })
-                                  }
-                                >
-                                  Abbrechen
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    )}
                   </div>
                 </section>
 
-                <section className="panel">
+                <section className="panel" id="ws-results" ref={resultsRef}>
                   <div className="overline">{t.wsCmpOverline}</div>
                   <h2>{t.wsCmpTitle}</h2>
                   <p>{t.wsCmpDesc}</p>
@@ -971,6 +879,219 @@ export default function WorkspacePage() {
                     </>
                   )}
                 </section>
+
+                <section className="panel">
+                  <div className="overline">{t.wsRunOverline}</div>
+                  <h2>{t.wsRunTitle}</h2>
+                  <div className="private-grid">
+                    <label>
+                      {t.wsRunAssetLabel}
+                      <select value={asset} onChange={(e) => setAsset(e.target.value)}>
+                        <option value="">{t.wsSelectPrompt}</option>
+                        {assets.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} · Version {a.revision}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t.wsRunDataLabel}
+                      <select value={snapshot} onChange={(e) => setSnapshot(e.target.value)}>
+                        <option value="">{t.wsSelectPrompt}</option>
+                        {snapshots.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.day} · {s.source}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t.wsRunReserveLabel}
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={reserve}
+                        onChange={(e) => setReserve(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {t.wsRunStrategyLabel}
+                      <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
+                        <option value="milp">{t.wsStratMilp}</option>
+                        <option value="rule_based">{t.wsStratRule}</option>
+                        <option value="idle">{t.wsStratIdle}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <button className="small-button" disabled={role === "viewer"} onClick={start}>
+                    {t.wsRunStartBtn}
+                  </button>
+                  <h3>{t.wsRunsTitle}</h3>
+                  <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsRunsTitle}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t.wsColId}</th>
+                          <th>{t.wsColStatus}</th>
+                          <th>{t.wsColMargin}</th>
+                          <th>{t.wsColAction}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {runs.map((r) => (
+                          <tr key={r.id}>
+                            <td>{r.id.slice(0, 8)}</td>
+                            <td>{r.status}</td>
+                            <td>{r.margin_eur !== null ? formatMoney(r.margin_eur, lang) : "—"}</td>
+                            <td>
+                              {r.status === "succeeded" &&
+                                snapshots.find((s) => s.id === r.snapshot_id)?.allow_export && (
+                                  <>
+                                    <a href={base + "/runs/" + r.id + "/export/csv"}>CSV</a>
+                                    {" · "}
+                                    <a href={base + "/runs/" + r.id + "/export/pdf"}>PDF</a>
+                                  </>
+                                )}
+                              {["running", "queued"].includes(r.status) && role !== "viewer" && (
+                                <button
+                                  className="text-button"
+                                  onClick={() =>
+                                    void perform(async () => {
+                                      await call(base + "/runs/" + r.id + "/cancel", {
+                                        method: "POST",
+                                      });
+                                      await refresh();
+                                    })
+                                  }
+                                >
+                                  Abbrechen
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <div className="private-grid">
+                  <section className="panel">
+                    <div className="overline">{t.wsAssetOverline}</div>
+                    <h2>{t.wsAssetTitle}</h2>
+                    <p>{t.wsAssetDesc}</p>
+                    <label>
+                      {t.wsAssetLabel}
+                      <input value={assetName} onChange={(e) => setAssetName(e.target.value)} />
+                    </label>
+                    <details style={{ marginBottom: 16 }}>
+                      <summary>{t.wsAdvancedParams}</summary>
+                      <div className="param-grid">
+                        {Object.entries(config).map(([key, value]) => (
+                          <label key={key}>
+                            {key.replaceAll("_", " ")}
+                            <input
+                              value={value}
+                              inputMode="decimal"
+                              onChange={(e) => setConfig({ ...config, [key]: e.target.value })}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                    <button
+                      className="small-button"
+                      disabled={role === "viewer"}
+                      onClick={createAsset}
+                    >
+                      {t.wsSaveAsset}
+                    </button>
+                  </section>
+
+                  <section className="panel">
+                    <div className="overline">{t.wsDataOverline}</div>
+                    <h2>{t.wsDataTitle}</h2>
+                    <p>{t.wsDataDesc}</p>
+                    <label>
+                      {t.wsDayLabel}
+                      <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
+                    </label>
+                    <label>
+                      {t.wsFileLabel}
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    {csvSummary && (
+                      <div className="csv-preview" role="region" aria-label={t.wsPreviewTitle}>
+                        <strong>{t.wsPreviewTitle}</strong>
+                        <p style={{ margin: "6px 0 0" }}>
+                          {csvSummary.rowCount} {t.wsPreviewRows} · {t.wsPreviewNeg}:{" "}
+                          {csvSummary.negativeCount} · {t.wsPreviewIssues}:{" "}
+                          {csvSummary.issues.length}
+                        </p>
+                        {csvSummary.issues.length === 0 ? (
+                          <p style={{ color: "#245b37", margin: "6px 0 0" }}>{t.wsPreviewOk}</p>
+                        ) : (
+                          <>
+                            <ul className="csv-issues">
+                              {csvSummary.issues.map((issue) => (
+                                <li key={issue}>{issue}</li>
+                              ))}
+                            </ul>
+                            <label>
+                              {t.wsPreviewEditLabel}
+                              <textarea
+                                rows={5}
+                                value={csvText}
+                                onChange={(e) => setCsvText(e.target.value)}
+                              />
+                            </label>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={allowExport}
+                        onChange={(e) => setAllowExport(e.target.checked)}
+                      />{" "}
+                      {t.wsAllowExport}
+                    </label>
+                    <div className="inline" style={{ flexWrap: "wrap" }}>
+                      <button
+                        className="small-button"
+                        disabled={role === "viewer"}
+                        onClick={upload}
+                      >
+                        {t.wsUploadBtn}
+                      </button>
+                      <button
+                        type="button"
+                        className="small-button"
+                        disabled={role === "viewer"}
+                        onClick={() => void uploadSmard()}
+                      >
+                        {t.wsSmardImportBtn}
+                      </button>
+                    </div>
+                    <div className="method">{t.wsCsvColumnsNote}</div>
+                    <h3>{t.wsImportedTitle}</h3>
+                    <ul>
+                      {snapshots.map((s) => (
+                        <li key={s.id}>
+                          {s.day} · {s.source} ·{" "}
+                          {s.allow_export ? t.wsExportAllowed : t.wsExportBlocked}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </div>
 
                 <section className="panel">
                   <div className="overline">{t.wsBacktestOverline}</div>

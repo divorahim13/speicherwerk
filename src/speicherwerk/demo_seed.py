@@ -68,8 +68,7 @@ def seed_demo_workspace(db: Session, workspace_id: str) -> None:
         {"workspace": workspace_id, "id": asset_id, "config": json.dumps(DEMO_ASSET_CONFIG)},
     )
 
-    primary_snapshot_id = ""
-    primary_points: tuple[_PricePoint, ...] = ()
+    seeded_days: list[tuple[date, str, tuple[_PricePoint, ...]]] = []
     for day, offset in ((date(2026, 12, 12), Decimal("4.00")), (date(2026, 12, 13), Decimal(0))):
         points = _demo_price_curve(day, offset)
         checksum = sha256(
@@ -100,18 +99,19 @@ def seed_demo_workspace(db: Session, workspace_id: str) -> None:
                 for point in points
             ],
         )
-        primary_snapshot_id = snapshot_id
-        primary_points = points
+        seeded_days.append((day, snapshot_id, points))
 
-    prices = tuple(point.price_eur_mwh for point in primary_points)
-    for reserve_str in ("0.1", "0.3"):
+    def _insert_succeeded_run(
+        day_val: date, snapshot_id: str, points: tuple[_PricePoint, ...], reserve_str: str, key: str
+    ) -> str:
         reserve = Decimal(reserve_str)
-        battery_cfg = {key: Decimal(value) for key, value in DEMO_ASSET_CONFIG.items()}
+        battery_cfg = {key_: Decimal(val) for key_, val in DEMO_ASSET_CONFIG.items()}
         battery_cfg["reserve_soc"] = reserve
-        outcome = optimize(Battery(**battery_cfg), prices)
-        payload = format_run_payload(primary_points, outcome)
+        outcome = optimize(Battery(**battery_cfg), tuple(p.price_eur_mwh for p in points))
+        payload = format_run_payload(points, outcome)
+        run_id = str(uuid4())
         req_hash = sha256(
-            f"demo:{workspace_id}:{asset_id}:{primary_snapshot_id}:{reserve_str}".encode()
+            f"demo:{workspace_id}:{asset_id}:{snapshot_id}:{reserve_str}:{day_val.isoformat()}".encode()
         ).hexdigest()
         db.execute(
             text("""
@@ -125,13 +125,38 @@ def seed_demo_workspace(db: Session, workspace_id: str) -> None:
         """),
             {
                 "workspace": workspace_id,
-                "id": str(uuid4()),
+                "id": run_id,
                 "asset": asset_id,
-                "snapshot": primary_snapshot_id,
+                "snapshot": snapshot_id,
                 "reserve": reserve,
-                "key": f"demo-run-{reserve_str}",
+                "key": key,
                 "hash": req_hash,
                 "result": json.dumps(payload),
                 "message": outcome.message,
             },
+        )
+        return run_id
+
+    day_prev, snap_prev, pts_prev = seeded_days[0]
+    day_curr, snap_curr, pts_curr = seeded_days[1]
+    run_prev = _insert_succeeded_run(day_prev, snap_prev, pts_prev, "0.1", "demo-run-prev-0.1")
+    run_curr_10 = _insert_succeeded_run(day_curr, snap_curr, pts_curr, "0.1", "demo-run-0.1")
+    _insert_succeeded_run(day_curr, snap_curr, pts_curr, "0.3", "demo-run-0.3")
+
+    backtest_id = str(uuid4())
+    bt_hash = sha256(f"demo-bt:{workspace_id}:{asset_id}".encode()).hexdigest()
+    db.execute(
+        text("""
+        INSERT INTO sw_backtests(workspace_id,id,asset_id,idempotency_key,request_hash,reserve_soc,strategy)
+        VALUES (:workspace,:id,:asset,'demo-backtest-2d',:hash,0.1,'milp')
+    """),
+        {"workspace": workspace_id, "id": backtest_id, "asset": asset_id, "hash": bt_hash},
+    )
+    for bt_day, bt_run in ((day_prev, run_prev), (day_curr, run_curr_10)):
+        db.execute(
+            text("""
+            INSERT INTO sw_backtest_days(workspace_id,backtest_id,day,run_id)
+            VALUES (:workspace,:backtest,:day,:run)
+        """),
+            {"workspace": workspace_id, "backtest": backtest_id, "day": bt_day, "run": bt_run},
         )

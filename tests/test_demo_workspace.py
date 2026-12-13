@@ -36,8 +36,15 @@ def test_create_prefilled_demo_and_custom_empty_workspaces():
     assert assets[0]["name"] == "Standard-Speicher 100 kWh"
     assert len(snapshots) == 2
     assert all(s["allow_export"] is True for s in snapshots)
-    assert len(runs) == 2
+    assert len(runs) == 3
     assert all(r["status"] == "succeeded" for r in runs)
+    backtests = client.get(f"/v1/private/workspaces/{demo_id}/backtests").json()
+    assert len(backtests) == 1
+    bt_detail = client.get(
+        f"/v1/private/workspaces/{demo_id}/backtests/{backtests[0]['id']}"
+    ).json()
+    assert bt_detail["complete"] is True
+    assert len(bt_detail["days"]) == 2
 
     cmp_res = client.get(
         f"/v1/private/workspaces/{demo_id}/compare?a={runs[0]['id']}&b={runs[1]['id']}"
