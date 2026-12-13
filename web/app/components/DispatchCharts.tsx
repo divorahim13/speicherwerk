@@ -77,7 +77,7 @@ export default function DispatchCharts({
         yAxisIndex: 0,
         data: chargeBars,
         barMaxWidth: 6,
-        itemStyle: { color: "#4cb050", borderRadius: [2, 2, 0, 0] },
+        itemStyle: { color: "#1a56db", borderRadius: [1, 1, 0, 0] },
       },
       {
         name: dischargeLabel,
@@ -86,7 +86,7 @@ export default function DispatchCharts({
         yAxisIndex: 0,
         data: dischargeBars,
         barMaxWidth: 6,
-        itemStyle: { color: "#3b82f6", borderRadius: [0, 0, 2, 2] },
+        itemStyle: { color: "#8b9bb4", borderRadius: [0, 0, 1, 1] },
       },
       {
         name: priceLabel,
@@ -94,14 +94,14 @@ export default function DispatchCharts({
         yAxisIndex: 1,
         data: prices,
         showSymbol: false,
-        smooth: 0.25,
-        lineStyle: { width: 2.2, color: "#142333" },
-        itemStyle: { color: "#142333" },
+        smooth: 0.2,
+        lineStyle: { width: 1.8, color: "#111827" },
+        itemStyle: { color: "#111827" },
         markLine: {
           silent: true,
           symbol: "none",
           animation: false,
-          lineStyle: { color: "#166534", type: "dashed", width: 1.5 },
+          lineStyle: { color: "#1a56db", type: "dashed", width: 1.2 },
           label: { show: false },
           data: [{ xAxis: selected }],
         },
@@ -116,8 +116,8 @@ export default function DispatchCharts({
         step: "end",
         showSymbol: false,
         data: points.map((p) => p.comparePowerKw ?? 0),
-        lineStyle: { width: 1.8, type: "dashed", color: "#8c5a18" },
-        itemStyle: { color: "#8c5a18" },
+        lineStyle: { width: 1.6, type: "dashed", color: "#475569" },
+        itemStyle: { color: "#475569" },
       });
     }
 
@@ -131,7 +131,7 @@ export default function DispatchCharts({
     chart.setOption(
       {
         animation: false,
-        grid: { left: 42, right: 48, top: 26, bottom: 24 },
+        grid: { left: 46, right: 48, top: 28, bottom: 26 },
         tooltip: {
           trigger: "axis",
           axisPointer: { type: "shadow" },
@@ -140,10 +140,10 @@ export default function DispatchCharts({
         xAxis: {
           type: "category",
           data: labels,
-          axisLine: { lineStyle: { color: "#cbd5cf" } },
-          axisTick: { alignWithLabel: true },
+          axisLine: { lineStyle: { color: "#cbd5e1" } },
+          axisTick: { alignWithLabel: true, lineStyle: { color: "#cbd5e1" } },
           axisLabel: {
-            color: "#4a5b53",
+            color: "#475569",
             fontSize: 11,
             hideOverlap: true,
             interval: Math.max(0, Math.floor(labels.length / 8) - 1),
@@ -154,26 +154,26 @@ export default function DispatchCharts({
             type: "value",
             name: "kW",
             nameGap: 10,
-            nameTextStyle: { color: "#4a5b53", fontSize: 11, align: "right" },
+            nameTextStyle: { color: "#475569", fontSize: 11, align: "right" },
             min: -maxPowerAbs,
             max: maxPowerAbs,
-            splitLine: { lineStyle: { color: "#edf2ef" } },
+            splitLine: { lineStyle: { color: "#eef2f6" } },
             axisLabel: {
-              color: "#4a5b53",
+              color: "#475569",
               fontSize: 11,
-              formatter: (v: number) => `${formatNumber(v, lang)}`,
+              formatter: (v: number) => (v > 0 ? `+${formatNumber(v, lang)}` : `${formatNumber(v, lang)}`),
             },
           },
           {
             type: "value",
             name: "€/MWh",
             nameGap: 10,
-            nameTextStyle: { color: "#4a5b53", fontSize: 11, align: "left" },
+            nameTextStyle: { color: "#475569", fontSize: 11, align: "left" },
             min: Math.floor(minPrice),
             max: Math.ceil(maxPrice * 1.1),
             splitLine: { show: false },
             axisLabel: {
-              color: "#4a5b53",
+              color: "#475569",
               fontSize: 11,
               formatter: (v: number) => `${formatNumber(v, lang)}`,
             },

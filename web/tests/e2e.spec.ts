@@ -106,7 +106,7 @@ test("Apache ECharts renders dual-axis Fahrplan chart, ESP32 telemetry filter wo
   await page.getByRole("button", { name: /Optimierung starten/ }).click();
   await expect(page.locator(".echarts-box svg")).toHaveCount(1, { timeout: 20000 });
 
-  await page.getByRole("combobox", { name: "Quelle" }).selectOption("esp32_ina226");
+  await page.getByRole("combobox", { name: "Quelle", exact: true }).selectOption("esp32_ina226");
   await expect(page.getByText(/4,05 V/)).toBeVisible({ timeout: 10000 });
 
   await context.addCookies([
