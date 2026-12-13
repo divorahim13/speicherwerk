@@ -351,7 +351,12 @@ export default function Home() {
               </button>
             </div>
             <span className="env">
-              <i /> {authSession?.authenticated ? t.authSignedIn : t.localBadge}
+              <i />{" "}
+              {!authSession
+                ? t.authCheckingBadge
+                : authSession.authenticated
+                  ? t.authSignedIn
+                  : t.localBadge}
             </span>
           </div>
         </header>
@@ -373,8 +378,16 @@ export default function Home() {
         </section>
 
         <div className="notice">
-          <b>{authSession?.authenticated ? t.authNoticeLead : t.noticeLead}</b>
-          <span>{authSession?.authenticated ? t.authNoticeText : t.noticeText}</span>
+          <b>
+            {!authSession
+              ? t.authCheckingLead
+              : authSession.authenticated
+                ? t.authNoticeLead
+                : t.noticeLead}
+          </b>
+          <span>
+            {!authSession ? " " : authSession.authenticated ? t.authNoticeText : t.noticeText}
+          </span>
           <a href="/workspace" style={{ color: "#194a38", fontWeight: 700 }}>
             {t.workspaceLink} ↗
           </a>
@@ -646,7 +659,7 @@ export default function Home() {
               <h2>{t.chartTitle}</h2>
               <p>{t.chartDesc}</p>
             </div>
-            <span className="badge soft">15 MIN / INTERVALL</span>
+            <span className="badge soft">{t.chartIntervalBadge}</span>
           </div>
           {ra?.result ? (
             <>
@@ -833,11 +846,11 @@ export default function Home() {
               <table>
                 <thead>
                   <tr>
-                    <th>KENNUNG</th>
-                    <th>RESERVE</th>
-                    <th>STATUS</th>
-                    <th>MARGE</th>
-                    <th>AKTION</th>
+                    <th>{t.wsColId}</th>
+                    <th>{t.histColReserve}</th>
+                    <th>{t.wsColStatus}</th>
+                    <th>{t.wsColMargin}</th>
+                    <th>{t.wsColAction}</th>
                   </tr>
                 </thead>
                 <tbody>

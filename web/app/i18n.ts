@@ -8,9 +8,11 @@ export function formatMoney(value: string | number, lang: Lang): string {
 }
 
 export function formatNumber(value: string | number, lang: Lang): string {
+  const num = Number(value);
+  const clean = Math.abs(num) < 0.005 ? 0 : num;
   return new Intl.NumberFormat(lang === "de" ? "de-DE" : "en-GB", {
     maximumFractionDigits: 2,
-  }).format(Number(value));
+  }).format(clean);
 }
 
 export function formatClock(iso: string, lang: Lang): string {
@@ -36,6 +38,8 @@ export const COPY = {
     authSignIn: "Anmelden",
     authSignOut: "Abmelden",
     authSignedIn: "ANGEMELDET",
+    authCheckingBadge: "STATUS …",
+    authCheckingLead: "Sitzung wird geprüft …",
     localBadge: "ÖFFENTLICHE DEMO",
     heroEyebrow: "BATTERIESPEICHER ANALYSE",
     heroStepLabel: "/ ANALYSE",
@@ -115,6 +119,8 @@ export const COPY = {
     chartEnergyA: "ENERGIE A · ENDE",
     chartEnergyB: "ENERGIE B · ENDE",
     chartShowTable: "Alle Intervalle als Tabelle anzeigen",
+    chartIntervalBadge: "15 MIN / INTERVALL",
+    histColReserve: "RESERVE",
     chartEmptyTitle: "Ihr Fahrplan erscheint hier",
     chartEmptyDesc: "Starten oder wählen Sie eine Berechnung.",
     histOverline: "04 / VERLAUF",
@@ -227,6 +233,8 @@ export const COPY = {
     authSignIn: "Sign in",
     authSignOut: "Sign out",
     authSignedIn: "SIGNED IN",
+    authCheckingBadge: "CHECKING …",
+    authCheckingLead: "Checking session …",
     localBadge: "PUBLIC DEMO",
     heroEyebrow: "BATTERY STORAGE ANALYSIS",
     heroStepLabel: "/ ANALYSIS",
@@ -306,6 +314,8 @@ export const COPY = {
     chartEnergyA: "ENERGY A · END",
     chartEnergyB: "ENERGY B · END",
     chartShowTable: "Show all intervals as accessible table",
+    chartIntervalBadge: "15 MIN / INTERVAL",
+    histColReserve: "RESERVE",
     chartEmptyTitle: "Your schedule will appear here",
     chartEmptyDesc: "Start or select a completed optimisation run.",
     histOverline: "04 / HISTORY",
