@@ -1,15 +1,15 @@
 # SpeicherWerk · Battery Storage Dispatch & SaaS Platform
 
-Live Demo: **https://speicherwerk.vercel.app** · API: `https://speicherwerk-production.up.railway.app`
+Live Demo: **https://speicherwerk.devdivo.my.id** (Fallback Vercel: `https://speicherwerk.vercel.app`) · API: `https://speicherwerk-production.up.railway.app`
 
 SpeicherWerk membandingkan penjadwalan baterai (MILP SciPy HiGHS, rule-based, dan idle baseline) menggunakan harga sintetis, CSV privat terisolasi PostgreSQL RLS, serta data pasar listrik Jerman resmi **SMARD.de (`DE-LU` · Bundesnetzagentur CC BY 4.0)**. Hasil adalah simulasi historis/ex-post tanpa biaya jaringan maupun kontrol perangkat fisik (telemetri bersifat *read-only* termasuk ingest `ESP32 + INA226` & emulator protokol).
 
 ## Status Terkini (13 Desember 2026)
 
-- **Stack Produksi Live ($0 Tier):** Next.js + Apache ECharts di **Vercel Hobby**, FastAPI + Embedded Worker di **Railway**, PostgreSQL 16 + RLS non-superuser (`sw_m3_runtime`) di **Neon Frankfurt**, serta login **OIDC Auth0** + federated logout (`/workspace`).
+- **Stack Produksi Live ($0 Tier):** Next.js + Apache ECharts di **Vercel Hobby**, **Cloudflare Free Proxy + SSL `Full (strict)` + Bot Fight Mode + WAF Rate Limit**, FastAPI + Embedded Worker di **Railway**, PostgreSQL 16 + RLS non-superuser (`sw_m3_runtime`) di **Neon Frankfurt**, **OIDC Auth0** + federated logout (`/workspace`), serta **Grafana Cloud Free (`EU Germany`)** via OTLP push.
 - **Fitur Utama:** Perbandingan skenario `10%` vs `30%` (`€2,75` vs `€2,20`, selisih `−€0,55`), kalender Berlin DST (`92/96/100` interval), UI penuh `DE | EN`, impor CSV dengan pratinjau error per baris, impor langsung **SMARD DE-LU**, backtest 1–31 hari (`AT-12`), ekspor CSV/PDF dengan guard lisensi, serta kontrak ingest telemetri `POST /v1/devices/telemetry`.
-- **Verifikasi:** `60` tes Python (`coverage 85%`), `ruff`, `mypy`, `10/10` Playwright + Axe WCAG 2.1 AA, benchmark emulator ESP32+INA226 (`200/200` sukses, `352,1 req/s`), dan **GitHub Actions `Core checks` hijau**.
-- **Catatan Transparansi:** Belum ada koneksi ke perangkat fisik komersial, langganan/billing, maupun pengiriman email otomatis; alert monitoring & backup terjadwal baru diuji pada lingkungan lokal.
+- **Verifikasi:** `63` tes Python (`coverage 84%`), `ruff`, `mypy`, `10/10` Playwright + Axe WCAG 2.1 AA, benchmark emulator ESP32+INA226 (`200/200` sukses, `352,1 req/s`), dan **GitHub Actions `Core checks` hijau**.
+- **Catatan Transparansi:** Belum ada koneksi ke perangkat fisik komersial, langganan/billing, maupun pengiriman email otomatis; backup terjadwal diuji di lokal sedangkan alert Grafana siap ditambahkan contact point email di panel Grafana.
 
 ## Menjalankan di komputer Divo
 
