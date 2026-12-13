@@ -137,7 +137,9 @@ export default function WorkspacePage() {
   const [asset, setAsset] = useState("");
   const [snapshot, setSnapshot] = useState("");
   const [name, setName] = useState("");
-  const [assetName, setAssetName] = useState("");
+  const [assetName, setAssetName] = useState("Standard-Speicher 100 kWh");
+  const [showTeamSettings, setShowTeamSettings] = useState(false);
+  const autoCreateAttempted = useRef(false);
   const [config, setConfig] = useState<Record<string, string>>(defaults);
   const [day, setDay] = useState("2026-12-13");
   const [file, setFile] = useState<File | null>(null);
@@ -197,6 +199,8 @@ export default function WorkspacePage() {
     setAssets(a);
     setSnapshots(s);
     setRuns(r);
+    setAsset((prev) => (prev && a.some((x) => x.id === prev) ? prev : (a[0]?.id ?? "")));
+    setSnapshot((prev) => (prev && s.some((x) => x.id === prev) ? prev : (s[0]?.id ?? "")));
     if (role === "owner") {
       const m = await call<Member[]>(base + "/members");
       if (currentBase.current === base) setMembers(m);
@@ -209,7 +213,34 @@ export default function WorkspacePage() {
   }, [base, role]);
 
   useEffect(() => {
-    void loadIdentity().catch((e) => setError(e.message));
+    let activeMount = true;
+    void loadIdentity()
+      .then(async (result) => {
+        if (!activeMount || !result.authenticated) return;
+        if (result.workspaces.length === 0 && !autoCreateAttempted.current) {
+          autoCreateAttempted.current = true;
+          const made = await call<Workspace>("/auth/workspaces", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Personal Workspace" }),
+          });
+          const refreshed = await loadIdentity();
+          if (!activeMount) return;
+          const savedLang = localStorage.getItem("sw-lang") === "en" ? "en" : "de";
+          setActive(made.id || (refreshed.workspaces[0]?.id ?? ""));
+          setMessage(COPY[savedLang].wsAutoCreated);
+          return;
+        }
+        if (result.workspaces.length > 0) {
+          setActive((prev) =>
+            prev && result.workspaces.some((w) => w.id === prev) ? prev : result.workspaces[0].id,
+          );
+        }
+      })
+      .catch((e) => setError(e.message));
+    return () => {
+      activeMount = false;
+    };
   }, [loadIdentity]);
 
   useEffect(() => {
@@ -456,136 +487,145 @@ export default function WorkspacePage() {
           </section>
         ) : (
           <>
-            <section className="panel">
-              <div className="section-top">
-                <div>
+            <section className="panel workspace-bar">
+              <div className="section-top workspace-bar-row">
+                <div className="workspace-bar-select">
                   <div className="overline">{t.wsOrgOverline}</div>
-                  <h2>{t.wsOrgTitle}</h2>
-                </div>
-                <span className="badge soft">{role ?? t.wsNoneSelected}</span>
-              </div>
-              {identity.workspaces.length === 0 && (
-                <div className="notice" role="status">
-                  {t.wsEmptyOrgsHint}
-                </div>
-              )}
-              <label>
-                {t.wsOrgLabel}
-                <select
-                  value={active}
-                  onChange={(e) => {
-                    setActive(e.target.value);
-                    setInviteToken("");
-                  }}
-                >
-                  <option value="">{t.wsSelectPrompt}</option>
-                  {identity.workspaces.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} · {w.role}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="inline">
-                <label>
-                  {t.wsNewOrg}
-                  <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
-                </label>
-                <button className="small-button" onClick={createWorkspace}>
-                  {t.wsCreate}
-                </button>
-              </div>
-              <div className="inline">
-                <label>
-                  {t.wsInviteCode}
-                  <input
-                    value={acceptToken}
-                    onChange={(e) => setAcceptToken(e.target.value)}
-                    autoComplete="off"
-                  />
-                </label>
-                <button className="small-button" onClick={accept}>
-                  {t.wsAccept}
-                </button>
-              </div>
-            </section>
-
-            {active && role === "owner" && (
-              <section className="panel">
-                <div className="overline">{t.wsMembersOverline}</div>
-                <h2>{t.wsMembersTitle}</h2>
-                <p>{t.wsMembersDesc}</p>
-                <div className="private-grid">
-                  <label>
-                    {t.wsInviteEmail}
-                    <input
-                      type="email"
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    {t.wsInviteRole}
-                    <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
-                      <option value="viewer">Viewer</option>
-                      <option value="analyst">Analyst</option>
+                  <label className="workspace-inline-field">
+                    {t.wsOrgLabel}
+                    <select
+                      value={active}
+                      onChange={(e) => {
+                        setActive(e.target.value);
+                        setInviteToken("");
+                      }}
+                    >
+                      <option value="">{t.wsSelectPrompt}</option>
+                      {identity.workspaces.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name} · {w.role}
+                        </option>
+                      ))}
                     </select>
                   </label>
                 </div>
-                <button className="small-button" onClick={invite}>
-                  {t.wsInviteCreate}
-                </button>
-                {inviteToken && (
-                  <label>
-                    {t.wsInviteCreatedCode}
-                    <input readOnly value={inviteToken} />
-                  </label>
-                )}
-                <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsMembersTitle}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>{t.wsColMember}</th>
-                        <th>{t.wsColRole}</th>
-                        <th>{t.wsColStatus}</th>
-                        <th>{t.wsColAction}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {members.map((m) => (
-                        <tr key={m.issuer + m.subject}>
-                          <td>{m.subject}</td>
-                          <td>{m.role}</td>
-                          <td>{m.revoked_at ? t.wsStatusRevoked : t.wsStatusActive}</td>
-                          <td>
-                            {!m.revoked_at && (
-                              <button
-                                className="text-button"
-                                onClick={() =>
-                                  void perform(async () => {
-                                    await call(base + "/members/revoke", {
-                                      method: "POST",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({
-                                        issuer: m.issuer,
-                                        subject: m.subject,
-                                      }),
-                                    });
-                                    await refresh();
-                                  })
-                                }
-                              >
-                                {t.wsRevoke}
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="workspace-bar-actions">
+                  <span className="badge soft">{role ?? t.wsNoneSelected}</span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    aria-expanded={showTeamSettings}
+                    onClick={() => setShowTeamSettings((prev) => !prev)}
+                  >
+                    {showTeamSettings ? t.wsTeamHide : t.wsTeamShow}
+                  </button>
                 </div>
-              </section>
-            )}
+              </div>
+              {showTeamSettings && (
+                <div className="team-drawer">
+                  <div className="private-grid" style={{ marginTop: 0 }}>
+                    <div className="inline">
+                      <label>
+                        {t.wsNewOrg}
+                        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
+                      </label>
+                      <button className="small-button" onClick={createWorkspace}>
+                        {t.wsCreate}
+                      </button>
+                    </div>
+                    <div className="inline">
+                      <label>
+                        {t.wsInviteCode}
+                        <input
+                          value={acceptToken}
+                          onChange={(e) => setAcceptToken(e.target.value)}
+                          autoComplete="off"
+                        />
+                      </label>
+                      <button className="small-button" onClick={accept}>
+                        {t.wsAccept}
+                      </button>
+                    </div>
+                  </div>
+                  {active && role === "owner" && (
+                    <div className="team-drawer-members">
+                      <div className="overline">{t.wsMembersOverline}</div>
+                      <h2>{t.wsMembersTitle}</h2>
+                      <p>{t.wsMembersDesc}</p>
+                      <div className="private-grid">
+                        <label>
+                          {t.wsInviteEmail}
+                          <input
+                            type="email"
+                            value={inviteEmail}
+                            onChange={(e) => setInviteEmail(e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          {t.wsInviteRole}
+                          <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                            <option value="viewer">Viewer</option>
+                            <option value="analyst">Analyst</option>
+                          </select>
+                        </label>
+                      </div>
+                      <button className="small-button" onClick={invite}>
+                        {t.wsInviteCreate}
+                      </button>
+                      {inviteToken && (
+                        <label>
+                          {t.wsInviteCreatedCode}
+                          <input readOnly value={inviteToken} />
+                        </label>
+                      )}
+                      <div className="table-wrap" tabIndex={0} role="region" aria-label={t.wsMembersTitle}>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>{t.wsColMember}</th>
+                              <th>{t.wsColRole}</th>
+                              <th>{t.wsColStatus}</th>
+                              <th>{t.wsColAction}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {members.map((m) => (
+                              <tr key={m.issuer + m.subject}>
+                                <td>{m.subject}</td>
+                                <td>{m.role}</td>
+                                <td>{m.revoked_at ? t.wsStatusRevoked : t.wsStatusActive}</td>
+                                <td>
+                                  {!m.revoked_at && (
+                                    <button
+                                      className="text-button"
+                                      onClick={() =>
+                                        void perform(async () => {
+                                          await call(base + "/members/revoke", {
+                                            method: "POST",
+                                            headers: { "Content-Type": "application/json" },
+                                            body: JSON.stringify({
+                                              issuer: m.issuer,
+                                              subject: m.subject,
+                                            }),
+                                          });
+                                          await refresh();
+                                        })
+                                      }
+                                    >
+                                      {t.wsRevoke}
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
 
             {active && (
               <>

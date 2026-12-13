@@ -139,10 +139,23 @@ async def callback(request: Request) -> Response:
         )
         else None
     )
+    identity = Identity(os.environ["SW_OIDC_ISSUER"], info["sub"])
     with Session(engine) as db, db.begin():
-        session, csrf = create_session(
-            db, Identity(os.environ["SW_OIDC_ISSUER"], info["sub"]), verified_email
-        )
+        existing = db.execute(
+            text("SELECT id FROM sw_list_identity_workspaces(:issuer,:subject) LIMIT 1"),
+            {"issuer": identity.issuer, "subject": identity.subject},
+        ).scalar_one_or_none()
+        if existing is None:
+            db.execute(
+                text("SELECT sw_create_workspace(:id,:name,:issuer,:subject)"),
+                {
+                    "id": str(uuid4()),
+                    "name": "Personal Workspace",
+                    "issuer": identity.issuer,
+                    "subject": identity.subject,
+                },
+            )
+        session, csrf = create_session(db, identity, verified_email)
     target = os.environ["SW_APP_ORIGIN"].rstrip("/")
     secure = target.startswith("https://")
     response = RedirectResponse(target + "/workspace")

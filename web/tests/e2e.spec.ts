@@ -21,6 +21,13 @@ test("workspace imports, optimizes and exports synthetic data", async ({page, co
   const errors:string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/workspace");
+  await expect(page.getByRole("combobox", { name: "Arbeitsbereich", exact: true })).toHaveValue("e2e-test");
+  const teamToggle = page.getByRole("button", { name: /Organisation & Team/i });
+  await expect(teamToggle).toHaveAttribute("aria-expanded", "false");
+  await teamToggle.click();
+  await expect(page.getByRole("heading", { name: "Mitglieder verwalten" })).toBeVisible();
+  await teamToggle.click();
+  await expect(page.getByRole("heading", { name: "Mitglieder verwalten" })).toBeHidden();
   await page.getByRole("combobox",{name:"Arbeitsbereich",exact:true}).selectOption("e2e-test");
   const assetName = "E2E " + Date.now();
   await page.getByRole("textbox",{name:"Bezeichnung",exact:true}).fill(assetName);

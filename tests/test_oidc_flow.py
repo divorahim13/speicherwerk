@@ -174,6 +174,9 @@ def test_oidc_login_pkce_session_and_logout(monkeypatch, tmp_path):
             assert "HttpOnly" in completed.headers.get_list("set-cookie")[0]
             user = client.get("/auth/session").json()
             assert user["authenticated"] and user["subject"] == "oidc-test-user"
+            assert len(user["workspaces"]) == 1
+            assert user["workspaces"][0]["name"] == "Personal Workspace"
+            assert user["workspaces"][0]["role"] == "owner"
             csrf = client.cookies.get("sw_csrf")
             logout_res = client.post("/auth/logout", headers={"x-csrf-token": csrf})
             assert logout_res.status_code == 204
