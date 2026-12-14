@@ -63,6 +63,26 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 
+function buildAreaSparkline(values: number[]): { line: string; area: string } {
+  if (values.length === 0) {
+    return { line: "0,24 120,24", area: "0,28 0,24 120,24 120,28" };
+  }
+  const min = Math.min(0, ...values);
+  const max = Math.max(0.01, ...values);
+  const span = Math.max(0.01, max - min);
+  const step = Math.max(1, Math.floor(values.length / 24));
+  const sampled = values.filter((_, idx) => idx % step === 0 || idx === values.length - 1);
+  const pts = sampled.map((val, idx) => {
+    const x = (idx / Math.max(1, sampled.length - 1)) * 120;
+    const y = 26 - ((val - min) / span) * 22;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return {
+    line: pts.join(" "),
+    area: `0,28 ${pts.join(" ")} 120,28`,
+  };
+}
+
 function formatDayPill(dayIso: string, lang: Lang): string {
   const parsed = new Date(`${dayIso}T12:00:00Z`);
   if (Number.isNaN(parsed.getTime())) return dayIso;
@@ -285,6 +305,46 @@ export default function Home() {
     }));
   }, [activeChartRun, chartSlot, ra?.snapshot_id, rb]);
 
+  const sparkA = useMemo(() => {
+    if (!ra?.result) return buildAreaSparkline([]);
+    let s = 0;
+    return buildAreaSparkline(ra.result.intervals.map((r) => (s += Number(r.margin_eur))));
+  }, [ra]);
+
+  const sparkB = useMemo(() => {
+    if (!rb?.result) return buildAreaSparkline([]);
+    let s = 0;
+    return buildAreaSparkline(rb.result.intervals.map((r) => (s += Number(r.margin_eur))));
+  }, [rb]);
+
+  const sparkPrice = useMemo(() => {
+    if (!activeChartRun?.result) return buildAreaSparkline([]);
+    return buildAreaSparkline(activeChartRun.result.intervals.map((r) => Number(r.price_eur_mwh)));
+  }, [activeChartRun]);
+
+  const spreadInfo = useMemo(() => {
+    if (!activeChartRun?.result) return null;
+    const vals = activeChartRun.result.intervals.map((r) => Number(r.price_eur_mwh));
+    return {
+      min: Math.min(...vals),
+      max: Math.max(...vals),
+      count: vals.length,
+    };
+  }, [activeChartRun]);
+
+  const mixBreakdown = useMemo(() => {
+    const target = ra?.result ?? rb?.result;
+    if (!target) return null;
+    const sales = Math.max(0, Number(target.sales_eur));
+    const purchase = Math.max(0, Number(target.purchase_eur));
+    const degrad = Math.max(0, Number(target.degradation_eur));
+    const total = Math.max(0.01, sales + purchase + degrad);
+    const salesPct = Math.round((sales / total) * 100);
+    const purchasePct = Math.round((purchase / total) * 100);
+    const degradPct = Math.max(0, 100 - salesPct - purchasePct);
+    return { sales, purchase, degrad, margin: Number(target.margin_eur), salesPct, purchasePct, degradPct };
+  }, [ra?.result, rb?.result]);
+
   const historySamples = telemetryHistory?.samples ?? [];
   const activeSample: TelemetrySample | null =
     simHistoryIdx !== null && historySamples[simHistoryIdx]
@@ -300,6 +360,7 @@ export default function Home() {
         : (telemetry?.status ?? telemetryHistory?.status ?? "offline");
 
   const socNum = activeSample ? Math.max(0, Math.min(100, Number(activeSample.soc_percent))) : 0;
+  const reserveGaugeNum = Math.min(100, Math.max(0, Number(reserve) || 10));
 
   const selectedSnapshot =
     catalog?.snapshots.find((x) => x.id === (snapshotId || catalog?.snapshots[0]?.id)) ??
@@ -390,118 +451,93 @@ export default function Home() {
   };
 
   return (
-    <div className="ent-shell">
-      <aside className="ent-sidebar">
-        <a className="ent-brand" href="#vergleich">
-          <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true">
-            <path d="M2 16L8 2h3L5 16H2zm7 0L15 2h3l-6 14H9zm7 0l6-14h2l-6 14h-2z" fill="#1a56db" />
-          </svg>
-          <span>SpeicherWerk</span>
+    <div className="dk-shell">
+      <aside className="dk-sidebar">
+        <a className="dk-brand" href="#vergleich">
+          <span className="dk-brand-mark" aria-hidden="true">
+            ⚡
+          </span>
+          <span>
+            SpeicherWerk
+            <small>BESS DISPATCH</small>
+          </span>
         </a>
 
-        <div className="ent-nav-group">
-          <div className="ent-nav-heading">{t.entNavAnalysis}</div>
-          <nav className="ent-nav" aria-label={t.entNavAnalysis}>
-            <a className="active" href="#vergleich">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                <path d="M4 20V10m6 10V4m6 16v-7m4 7v-4" />
-              </svg>
-              <span>{t.navCompare}</span>
-            </a>
-            <a href="#fahrplan">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="17" rx="2" />
-                <path d="M8 2v4M16 2v4M3 10h18" />
-              </svg>
-              <span>{t.navSchedule}</span>
-            </a>
-            <a href="#historie">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                <rect x="4" y="3" width="16" height="18" rx="2" />
-                <path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2" />
-              </svg>
-              <span>{t.navHistory}</span>
-            </a>
-          </nav>
-        </div>
-
-        <div className="ent-nav-group ent-nav-divider">
-          <div className="ent-nav-heading">{t.entNavAssets}</div>
-          <nav className="ent-nav" aria-label={t.entNavAssets}>
-            <a href="/workspace">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                <rect x="3" y="7" width="18" height="12" rx="2" />
-                <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-              </svg>
-              <span>{t.entAssetMenu}</span>
-            </a>
-          </nav>
-        </div>
-
-        <div className="ent-sidebar-foot">
-          <button
-            type="button"
-            className="ent-foot-link"
-            onClick={() => setShowMethodInfo((prev) => !prev)}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2.9-1.2 1.8M12 17h.01" />
-            </svg>
-            <span>{t.entHelp}</span>
-          </button>
-          <a className="ent-foot-link" href="/workspace">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            <span>{t.entSettings}</span>
+        <nav className="dk-nav" aria-label={t.entNavAnalysis}>
+          <a className="active" href="#vergleich">
+            <span>{t.navCompare}</span>
+            <i className="dk-live-badge">LIVE</i>
           </a>
-          <div className="ent-account-row">
-            <a className="ent-account-link" href="/workspace">
-              <strong>SW</strong>
-              <span>{authSession?.authenticated ? t.workspaceLink : t.entDemoAccount}</span>
-            </a>
+          <a href="#fahrplan">
+            <span>{t.navSchedule}</span>
+          </a>
+          <a href="#historie">
+            <span>{t.navHistory}</span>
+          </a>
+          <a href="/workspace">
+            <span>{t.workspaceLink} ↗</span>
+          </a>
+        </nav>
+
+        <div className="dk-sidebar-bottom">
+          <div className="dk-engine-box">
+            <small>{t.dkEngineStatus}</small>
+            <div className="dk-engine-val">
+              <strong>DE-LU · 15m</strong>
+              <span>DST 92/96/100</span>
+            </div>
+            <div className="dk-engine-bar" aria-hidden="true">
+              <span />
+            </div>
           </div>
+
+          <a className="dk-account-card" href="/workspace">
+            <span className="dk-avatar">SW</span>
+            <div>
+              <strong>{authSession?.authenticated ? t.workspaceLink : t.entDemoAccount}</strong>
+              <small>{authSession?.authenticated ? "OIDC · Auth0" : t.entDemoMode}</small>
+            </div>
+          </a>
         </div>
       </aside>
 
-      <div className="ent-content">
-        <header className="ent-topbar">
-          <div className="ent-topbar-left">
-            <span className="ent-menu-glyph" aria-hidden="true">
-              ≡
-            </span>
-            <div className="ent-crumb">
-              <span>{t.entNavAnalysis}</span>
-              <i>/</i>
-              <b>{t.navCompare}</b>
-            </div>
+      <div className="dk-content">
+        <header className="dk-topbar">
+          <div className="dk-title-cluster">
+            <h1>{t.refTitle}</h1>
+            <p className="dk-subtitle">
+              {selectedSnapshot
+                ? `${selectedSnapshot.day} · ${selectedSnapshot.label}`
+                : "Europe/Berlin · DE-LU"}
+            </p>
           </div>
-          <div className="ent-topbar-right">
-            <span className="ent-mode-pill">
-              <i className={authSession?.authenticated ? "dot-on" : "dot-demo"} />
+          <div className="dk-top-actions">
+            <span className="dk-status-chip">
+              <i className={authSession?.authenticated ? "led-green" : "led-amber"} />
               {!authSession
                 ? t.authCheckingBadge
                 : authSession.authenticated
                   ? t.authSignedIn
                   : t.entDemoMode}
             </span>
-            {authSession?.authenticated && (
+            {authSession?.authenticated ? (
               <>
-                <span className="ent-sandbox-tag">{t.authNoticeLead}</span>
-                <button type="button" className="ent-btn-outline-sm" onClick={() => void handleLogout()}>
+                <span className="dk-sandbox-chip">{t.authNoticeLead}</span>
+                <button type="button" className="dk-btn-ghost" onClick={() => void handleLogout()}>
                   {t.authSignOut}
                 </button>
               </>
+            ) : (
+              authSession?.login_available && (
+                <a className="dk-btn-ghost" href="/auth/login">
+                  {t.authSignIn} ↗
+                </a>
+              )
             )}
-            {!authSession?.authenticated && authSession?.login_available && (
-              <a className="ent-link-inline" href="/auth/login">
-                {t.authSignIn}
-              </a>
-            )}
-            <span className="ent-vsep" aria-hidden="true" />
-            <div className="ent-lang-group" role="group" aria-label="Language">
+            <span className="dk-date-chip">
+              {selectedSnapshot ? formatDayPill(selectedSnapshot.day, lang) : formatDayPill(smardDay, lang)}
+            </span>
+            <div className="dk-lang" role="group" aria-label="Language">
               <button type="button" aria-pressed={lang === "de"} onClick={() => setLang("de")}>
                 DE
               </button>
@@ -509,129 +545,139 @@ export default function Home() {
                 EN
               </button>
             </div>
+            {ra?.status === "succeeded" ? (
+              <a className="dk-btn-cyan" href={`/v1/runs/${ra.id}/export/pdf`}>
+                {t.refExportBtn} PDF
+              </a>
+            ) : (
+              <a className="dk-btn-cyan" href="#historie">
+                {t.refExportBtn}
+              </a>
+            )}
           </div>
         </header>
 
-        <main className="ent-main" id="vergleich">
-          <section className="ent-title-row">
-            <h1>{t.refTitle}</h1>
-            <div className="ent-title-actions">
-              <span className="ent-outline-pill">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <rect x="3" y="4" width="18" height="17" rx="2" />
-                  <path d="M8 2v4M16 2v4M3 10h18" />
-                </svg>
-                {selectedSnapshot ? formatDayPill(selectedSnapshot.day, lang) : formatDayPill(smardDay, lang)}
-              </span>
-              {ra?.status === "succeeded" ? (
-                <a className="ent-outline-btn" href={`/v1/runs/${ra.id}/export/pdf`}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16" />
-                  </svg>
-                  {t.refExportBtn}
-                </a>
-              ) : (
-                <a className="ent-outline-btn" href="#historie">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16" />
-                  </svg>
-                  {t.refExportBtn}
-                </a>
-              )}
-            </div>
-          </section>
-
+        <main className="dk-main" id="vergleich">
           {error && (
-            <div className="error" role="alert" style={{ marginBottom: 14 }}>
+            <div className="dk-error" role="alert">
               {error}
             </div>
           )}
 
-          <section className="ent-telemetry-bar" aria-label={t.refVirtTitle}>
-            <div className="ent-tel-cell ent-tel-asset">
-              <svg width="20" height="24" viewBox="0 0 20 24" fill="none" stroke="#334155" strokeWidth="1.7" aria-hidden="true">
-                <rect x="3" y="5" width="14" height="17" rx="2" />
-                <path d="M7 2h6v3H7z" />
-              </svg>
-              <div>
-                <strong>{activeAsset ? activeAsset.name : "BESS-01"}</strong>
-                <span>100 kWh · 100 kW</span>
+          {/* Signature Top Row: Asset Info + Power Flow Node SVG + Dual SoC/Reserve Pill Gauges + Telemetry Controls */}
+          <section className="dk-hw-row" aria-label={t.refVirtTitle}>
+            <div className="dk-card dk-hw-info">
+              <div className="dk-hw-kicker">
+                <i className={"dk-dot " + activeStatus} />
+                {activeStatus === "current" ? t.simCurrent : t.simOffline}
+              </div>
+              <h2>{activeAsset ? activeAsset.name : "Beispielspeicher"}</h2>
+              <p>100 kWh / 100 kW · SciPy HiGHS MILP</p>
+              <div className="dk-hw-meta">
+                <span>
+                  {t.refTimeTitle}: <b>{activeSample ? formatClock(activeSample.timestamp, lang) : "—"}</b>
+                </span>
+                {activeSample?.voltage_v && (
+                  <span className="dk-esp-tag">
+                    {formatNumber(activeSample.voltage_v, lang)} V ·{" "}
+                    {formatNumber(activeSample.current_a ?? 0, lang)} A
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="ent-tel-cell ent-tel-soc">
-              <small>{t.refSocTitle}</small>
-              <div className="ent-soc-row">
-                <strong>{activeSample ? `${formatNumber(activeSample.soc_percent, lang)} %` : "—"}</strong>
-                <div className="ent-progress-track" aria-hidden="true">
-                  <div className="ent-progress-fill" style={{ width: `${socNum}%` }} />
+            <div className="dk-card dk-node-flow">
+              <div className="dk-node-head">
+                <span>{t.simPower}</span>
+                <strong>{activeSample ? `${formatNumber(activeSample.power_kw, lang)} kW` : "—"}</strong>
+              </div>
+              <svg className="dk-node-svg" viewBox="0 0 360 76" aria-hidden="true">
+                <line x1="82" y1="38" x2="124" y2="38" stroke="#facc15" strokeWidth="2.4" strokeDasharray="4 3" />
+                <line x1="236" y1="38" x2="278" y2="38" stroke="#38bdf8" strokeWidth="2.4" strokeDasharray="4 3" />
+                <rect x="6" y="16" width="76" height="44" rx="8" fill="#0d131a" stroke="#facc15" strokeWidth="1.4" />
+                <text x="44" y="34" textAnchor="middle" fill="#fde047" fontSize="9" fontWeight="700">
+                  {t.dkNodeGrid}
+                </text>
+                <text x="44" y="49" textAnchor="middle" fill="#f8fafc" fontSize="9">
+                  15 min
+                </text>
+                <rect x="124" y="16" width="112" height="44" rx="22" fill="#0d131a" stroke="#38bdf8" strokeWidth="1.6" />
+                <text x="180" y="35" textAnchor="middle" fill="#bae6fd" fontSize="8.5" fontWeight="700">
+                  {t.dkNodeBus}
+                </text>
+                <text x="180" y="49" textAnchor="middle" fill="#f8fafc" fontSize="9.5" fontWeight="700">
+                  {activeSample ? `${formatNumber(activeSample.power_kw, lang)} kW` : "0 kW"}
+                </text>
+                <rect x="278" y="16" width="76" height="44" rx="8" fill="#0d131a" stroke="#2dd4bf" strokeWidth="1.4" />
+                <text x="316" y="34" textAnchor="middle" fill="#5eead4" fontSize="9" fontWeight="700">
+                  {t.dkNodeBess}
+                </text>
+                <text x="316" y="49" textAnchor="middle" fill="#f8fafc" fontSize="9">
+                  100 kWh
+                </text>
+              </svg>
+              <div className="dk-node-controls">
+                <select
+                  aria-label={t.simSourceFilter}
+                  value={telemetrySourceFilter}
+                  onChange={(e) => {
+                    setTelemetrySourceFilter(e.target.value);
+                    setSimHistoryIdx(null);
+                  }}
+                >
+                  <option value="">{t.simSourceAll}</option>
+                  <option value="simulated">{t.simSourceSim}</option>
+                  <option value="esp32_ina226">{t.simSourceEsp32}</option>
+                </select>
+                <button
+                  type="button"
+                  aria-label={simPaused ? t.simResume : t.simPause}
+                  title={simPaused ? t.simResume : t.simPause}
+                  onClick={() => setSimPaused((p) => !p)}
+                >
+                  {simPaused ? "▶" : "⏸"}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t.refTelemetryMore}
+                  aria-expanded={showTelemetryMore}
+                  title={t.refTelemetryMore}
+                  onClick={() => setShowTelemetryMore((prev) => !prev)}
+                >
+                  •••
+                </button>
+              </div>
+            </div>
+
+            <div className="dk-card dk-dual-gauges">
+              <div className="dk-pill-gauge">
+                <div className="dk-pill-header">
+                  <span>SoC</span>
+                  <strong>{activeSample ? `${formatNumber(activeSample.soc_percent, lang)} %` : "—"}</strong>
+                </div>
+                <div className="dk-pill-track" aria-hidden="true">
+                  <div className="dk-pill-fill fill-yellow" style={{ height: `${socNum}%` }} />
                 </div>
               </div>
-            </div>
-
-            <div className="ent-tel-cell">
-              <small>{t.refPowerTitle}</small>
-              <strong>{activeSample ? `${formatNumber(activeSample.power_kw, lang)} kW` : "—"}</strong>
-            </div>
-
-            <div className="ent-tel-cell">
-              <small>{t.refTimeTitle}</small>
-              <strong>{activeSample ? formatClock(activeSample.timestamp, lang) : "—"}</strong>
-              {activeSample?.voltage_v && (
-                <span className="ent-hw-sub">
-                  {formatNumber(activeSample.voltage_v, lang)} V ·{" "}
-                  {formatNumber(activeSample.current_a ?? 0, lang)} A
-                </span>
-              )}
-            </div>
-
-            <div className="ent-tel-cell ent-tel-status">
-              <span className="ent-status-text">
-                <i className={"ent-sdot " + activeStatus} />
-                {activeStatus === "current" ? t.entOnline : t.entOffline}
-              </span>
-              <select
-                className="ent-source-select"
-                aria-label={t.simSourceFilter}
-                value={telemetrySourceFilter}
-                onChange={(e) => {
-                  setTelemetrySourceFilter(e.target.value);
-                  setSimHistoryIdx(null);
-                }}
-              >
-                <option value="">{t.simSourceAll}</option>
-                <option value="simulated">{t.simSourceSim}</option>
-                <option value="esp32_ina226">{t.simSourceEsp32}</option>
-              </select>
-              <button
-                type="button"
-                className="ent-sq-btn"
-                aria-label={simPaused ? t.simResume : t.simPause}
-                title={simPaused ? t.simResume : t.simPause}
-                onClick={() => setSimPaused((p) => !p)}
-              >
-                {simPaused ? "▶" : "⏸"}
-              </button>
-              <button
-                type="button"
-                className="ent-sq-btn"
-                aria-label={t.refTelemetryMore}
-                aria-expanded={showTelemetryMore}
-                title={t.refTelemetryMore}
-                onClick={() => setShowTelemetryMore((prev) => !prev)}
-              >
-                •••
-              </button>
+              <div className="dk-pill-gauge">
+                <div className="dk-pill-header">
+                  <span>Reserve</span>
+                  <strong>{reserveGaugeNum} %</strong>
+                </div>
+                <div className="dk-pill-track" aria-hidden="true">
+                  <div className="dk-pill-fill fill-blue" style={{ height: `${reserveGaugeNum}%` }} />
+                </div>
+              </div>
             </div>
           </section>
 
           {showTelemetryMore && (
-            <div className="ent-tel-drawer">
+            <div className="dk-tel-drawer">
               <span>{t.simDesc}</span>
-              <button type="button" className="ent-btn-outline-sm" onClick={() => void pollTelemetry()}>
+              <button type="button" className="dk-btn-ghost" onClick={() => void pollTelemetry()}>
                 {t.simStep}
               </button>
-              <label className="ent-inline-lbl">
+              <label>
                 {t.simSpeed}
                 <select
                   aria-label={t.simSpeed}
@@ -644,7 +690,7 @@ export default function Home() {
                 </select>
               </label>
               {historySamples.length > 1 && (
-                <div className="ent-scrubber">
+                <div className="dk-scrubber">
                   <label htmlFor="sim-history-range">
                     {t.simHistoryLabel} ({simHistoryIdx === null ? historySamples.length : simHistoryIdx + 1}/
                     {historySamples.length})
@@ -658,11 +704,7 @@ export default function Home() {
                     onChange={(e) => setSimHistoryIdx(Number(e.target.value))}
                   />
                   {simHistoryIdx !== null && (
-                    <button
-                      type="button"
-                      className="ent-btn-outline-sm"
-                      onClick={() => setSimHistoryIdx(null)}
-                    >
+                    <button type="button" className="dk-btn-ghost" onClick={() => setSimHistoryIdx(null)}>
                       {t.simLiveBtn}
                     </button>
                   )}
@@ -671,229 +713,276 @@ export default function Home() {
             </div>
           )}
 
-          <div className="ent-workbench">
-            <div className="ent-left-pane">
-              <section className="ent-margin-block">
-                <div className="ent-section-head">
-                  <h2>{t.entSimMarginTitle}</h2>
-                  <button
-                    type="button"
-                    className="ent-info-btn"
-                    aria-label={t.resMethodTitle}
-                    aria-expanded={showMethodInfo}
-                    onClick={() => setShowMethodInfo((prev) => !prev)}
-                  >
-                    i
-                  </button>
-                </div>
-                {showMethodInfo && <p className="ent-method-note">{t.resMethodBody}</p>}
-                {ra && rb && ra.snapshot_id !== rb.snapshot_id && (
-                  <div className="error" role="status" style={{ marginBottom: 10 }}>
-                    {t.resMismatch}
-                  </div>
-                )}
-
-                <div className="ent-kpi-strip">
-                  <div className="ent-kpi-col">
-                    <div className="ent-kpi-label-row">
-                      <select
-                        className="ent-kpi-select"
-                        aria-label={t.resA}
-                        value={a}
-                        onChange={(e) => {
-                          setA(e.target.value);
-                          localStorage.setItem("sw-a", e.target.value);
-                        }}
-                      >
-                        <option value="">{t.resA}</option>
-                        {runs.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {t.resA} · {formatNumber(Number(r.reserve_soc) * 100, lang)} % Reserve
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <strong className="ent-kpi-num">
-                      {ra?.result ? formatMoney(ra.result.margin_eur, lang) : "—"}
-                    </strong>
-                  </div>
-
-                  <div className="ent-kpi-col ent-kpi-bordered">
-                    <div className="ent-kpi-label-row">
-                      <select
-                        className="ent-kpi-select"
-                        aria-label={t.resB}
-                        value={b}
-                        onChange={(e) => {
-                          setB(e.target.value);
-                          localStorage.setItem("sw-b", e.target.value);
-                        }}
-                      >
-                        <option value="">{t.resB}</option>
-                        {runs.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {t.resB} · {formatNumber(Number(r.reserve_soc) * 100, lang)} % Reserve
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <strong className="ent-kpi-num">
-                      {rb?.result ? formatMoney(rb.result.margin_eur, lang) : "—"}
-                    </strong>
-                  </div>
-
-                  <div className="ent-kpi-col ent-kpi-bordered">
-                    <div className="ent-kpi-label-static">{t.entDiffLabel}</div>
-                    <div className="ent-diff-line">
-                      <strong className="ent-kpi-num">
-                        {difference !== null ? formatMoney(difference, lang) : "—"}
-                      </strong>
-                      {diffPercent !== null && (
-                        <span className="ent-diff-pct">{formatNumber(diffPercent, lang)} %</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section className="ent-chart-block" id="fahrplan">
-                <div className="ent-chart-head">
-                  <div>
-                    <h2>{t.refScheduleTitle}</h2>
-                    <div className="ent-legend">
-                      <span>
-                        <i className="el-charge" /> {t.refChargeLegend}
-                      </span>
-                      <span>
-                        <i className="el-discharge" /> {t.refDischargeLegend}
-                      </span>
-                      <span>
-                        <i className="el-price" /> {t.refPriceLegend}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="ent-chart-actions">
-                    <select
-                      className="ent-mini-select"
-                      aria-label={t.refScheduleTitle}
-                      value={chartSlot}
-                      onChange={(e) => setChartSlot(e.target.value as "a" | "b" | "both")}
-                    >
-                      <option value="a">{t.resA}</option>
-                      {rb?.result && <option value="b">{t.resB}</option>}
-                      {ra?.result && rb?.result && ra.snapshot_id === rb.snapshot_id && (
-                        <option value="both">{t.refViewBoth}</option>
-                      )}
-                    </select>
-                    <button
-                      type="button"
-                      className="ent-sq-btn"
-                      aria-label={t.chartShowTable}
-                      aria-pressed={showTableExpanded}
-                      title={t.chartShowTable}
-                      onClick={() => setShowTableExpanded((prev) => !prev)}
-                    >
-                      ⤢
-                    </button>
-                  </div>
-                </div>
-
-                {activeChartRun?.result ? (
-                  <>
-                    <DispatchCharts
-                      points={fahrplanPoints}
-                      selected={selected}
-                      onSelect={setSelected}
-                      lang={lang}
-                      chargeLabel={t.refChargeLegend}
-                      dischargeLabel={t.refDischargeLegend}
-                      priceLabel={t.refPriceLegend}
-                      compareLabel={chartSlot === "both" ? t.refCompareLegend : undefined}
-                    />
-                    <div className="ent-interval-foot">
-                      <input
-                        className="ent-range-sm"
-                        type="range"
-                        aria-label={t.chartSliderLabel}
-                        aria-valuetext={one ? formatClock(one.time, lang) : ""}
-                        min="0"
-                        max={activeChartRun.result.intervals.length - 1}
-                        value={selected}
-                        onChange={(e) => setSelected(Number(e.target.value))}
-                      />
-                      <div className="ent-interval-readout">
-                        <span>
-                          <b>{one ? formatClock(one.time, lang) : "—"}</b> ·{" "}
-                          {one ? `${formatNumber(one.price_eur_mwh, lang)} €/MWh` : "—"}
-                        </span>
-                        <span>
-                          A: <b>{one ? `${formatNumber(one.end_kwh, lang)} kWh` : "—"}</b>
-                          {two ? (
-                            <>
-                              {" "}
-                              · B: <b>{formatNumber(two.end_kwh, lang)} kWh</b>
-                            </>
-                          ) : null}
-                        </span>
-                      </div>
-                    </div>
-
-                    {showTableExpanded && (
-                      <div className="table-wrap ent-interval-table" tabIndex={0} role="region" aria-label={t.chartShowTable}>
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Zeit</th>
-                              <th>Preis €/MWh</th>
-                              <th>A Laden kW</th>
-                              <th>A Entladen kW</th>
-                              <th>A Ende kWh</th>
-                              <th>A Marge €</th>
-                              <th>B Ende kWh</th>
-                              <th>B Marge €</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {activeChartRun.result.intervals.map((row, i) => (
-                              <tr key={row.time}>
-                                <td>{formatClock(row.time, lang)}</td>
-                                <td>{formatNumber(row.price_eur_mwh, lang)}</td>
-                                <td>{formatNumber(row.charge_kw, lang)}</td>
-                                <td>{formatNumber(row.discharge_kw, lang)}</td>
-                                <td>{formatNumber(row.end_kwh, lang)}</td>
-                                <td>{formatMoney(row.margin_eur, lang)}</td>
-                                <td>
-                                  {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                                    ? formatNumber(rb.result.intervals[i].end_kwh, lang)
-                                    : "—"}
-                                </td>
-                                <td>
-                                  {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
-                                    ? formatMoney(rb.result.intervals[i].margin_eur, lang)
-                                    : "—"}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="empty">
-                    <b>{t.chartEmptyTitle}</b>
-                    <p>{t.chartEmptyDesc}</p>
-                  </div>
-                )}
-              </section>
+          {/* Row 2: 4 Glowing Area-Sparkline KPI Cards */}
+          <section className="dk-kpi-row">
+            <div className="dk-card dk-kpi dk-kpi-active">
+              <div className="dk-kpi-top">
+                <select
+                  aria-label={t.resA}
+                  value={a}
+                  onChange={(e) => {
+                    setA(e.target.value);
+                    localStorage.setItem("sw-a", e.target.value);
+                  }}
+                >
+                  <option value="">{t.resA}</option>
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {t.resA} · {formatNumber(Number(r.reserve_soc) * 100, lang)} % · {r.id.slice(0, 6)}
+                    </option>
+                  ))}
+                </select>
+                <span className="dk-tag tag-yellow">MILP</span>
+              </div>
+              <div className="dk-kpi-mid">
+                <strong>{ra?.result ? formatMoney(ra.result.margin_eur, lang) : "—"}</strong>
+                <svg width="84" height="28" viewBox="0 0 120 28" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="gA" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#facc15" stopOpacity="0.4" />
+                      <stop offset="100%" stopColor="#facc15" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <polygon points={sparkA.area} fill="url(#gA)" />
+                  <polyline points={sparkA.line} fill="none" stroke="#facc15" strokeWidth="2" />
+                </svg>
+              </div>
+              <small>
+                {ra ? formatNumber(Number(ra.reserve_soc) * 100, lang) + t.resReserveSuffix : t.resNoSelection}
+              </small>
             </div>
 
-            <div className="ent-config-pane">
-              <div className="ent-config-head">
+            <div className="dk-card dk-kpi">
+              <div className="dk-kpi-top">
+                <select
+                  aria-label={t.resB}
+                  value={b}
+                  onChange={(e) => {
+                    setB(e.target.value);
+                    localStorage.setItem("sw-b", e.target.value);
+                  }}
+                >
+                  <option value="">{t.resB}</option>
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {t.resB} · {formatNumber(Number(r.reserve_soc) * 100, lang)} % · {r.id.slice(0, 6)}
+                    </option>
+                  ))}
+                </select>
+                <span className="dk-tag tag-cyan">BESS</span>
+              </div>
+              <div className="dk-kpi-mid">
+                <strong>{rb?.result ? formatMoney(rb.result.margin_eur, lang) : "—"}</strong>
+                <svg width="84" height="28" viewBox="0 0 120 28" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="gB" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.4" />
+                      <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <polygon points={sparkB.area} fill="url(#gB)" />
+                  <polyline points={sparkB.line} fill="none" stroke="#38bdf8" strokeWidth="2" />
+                </svg>
+              </div>
+              <small>
+                {rb ? formatNumber(Number(rb.reserve_soc) * 100, lang) + t.resReserveSuffix : t.resNoSelection}
+              </small>
+            </div>
+
+            <div className="dk-card dk-kpi">
+              <div className="dk-kpi-top">
+                <span className="dk-kpi-label">{t.entDiffLabel}</span>
+                <button
+                  type="button"
+                  className="dk-info-btn"
+                  aria-label={t.resMethodTitle}
+                  aria-expanded={showMethodInfo}
+                  onClick={() => setShowMethodInfo((prev) => !prev)}
+                >
+                  i
+                </button>
+              </div>
+              <div className="dk-kpi-mid">
+                <strong>{difference !== null ? formatMoney(difference, lang) : "—"}</strong>
+                {diffPercent !== null && (
+                  <span className={"dk-pct " + (diffPercent < 0 ? "neg" : "pos")}>
+                    {formatNumber(diffPercent, lang)} %
+                  </span>
+                )}
+              </div>
+              <small>{showMethodInfo ? t.resMethodBody : t.refDiffSub}</small>
+            </div>
+
+            <div className="dk-card dk-kpi">
+              <div className="dk-kpi-top">
+                <span className="dk-kpi-label">{t.dkSpreadCard}</span>
+                <span className="dk-tag tag-teal">DE-LU</span>
+              </div>
+              <div className="dk-kpi-mid">
+                <strong>
+                  {spreadInfo
+                    ? `${formatNumber(spreadInfo.min, lang)}–${formatNumber(spreadInfo.max, lang)} €`
+                    : "—"}
+                </strong>
+                <svg width="80" height="28" viewBox="0 0 120 28" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="gP" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.4" />
+                      <stop offset="100%" stopColor="#2dd4bf" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <polygon points={sparkPrice.area} fill="url(#gP)" />
+                  <polyline points={sparkPrice.line} fill="none" stroke="#2dd4bf" strokeWidth="2" />
+                </svg>
+              </div>
+              <small>
+                {spreadInfo ? `${spreadInfo.count} × 15 min` : "92 / 96 / 100 Intervalle"}
+              </small>
+            </div>
+          </section>
+
+          {ra && rb && ra.snapshot_id !== rb.snapshot_id && (
+            <div className="dk-error" role="status">
+              {t.resMismatch}
+            </div>
+          )}
+
+          {/* Row 3: Wide Dual-Axis ECharts Dispatch Chart + Right Configuration Panel */}
+          <div className="dk-workbench">
+            <section className="dk-card dk-chart-card" id="fahrplan">
+              <div className="dk-card-head">
+                <div>
+                  <h2>{t.refScheduleTitle}</h2>
+                  <div className="dk-legend">
+                    <span>
+                      <i className="ld-charge" /> {t.refChargeLegend}
+                    </span>
+                    <span>
+                      <i className="ld-discharge" /> {t.refDischargeLegend}
+                    </span>
+                    <span>
+                      <i className="ld-price" /> {t.refPriceLegend}
+                    </span>
+                  </div>
+                </div>
+                <div className="dk-chart-tools">
+                  <select
+                    aria-label={t.refScheduleTitle}
+                    value={chartSlot}
+                    onChange={(e) => setChartSlot(e.target.value as "a" | "b" | "both")}
+                  >
+                    <option value="a">{t.resA}</option>
+                    {rb?.result && <option value="b">{t.resB}</option>}
+                    {ra?.result && rb?.result && ra.snapshot_id === rb.snapshot_id && (
+                      <option value="both">{t.refViewBoth}</option>
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    className="dk-btn-ghost"
+                    aria-label={t.chartShowTable}
+                    aria-pressed={showTableExpanded}
+                    onClick={() => setShowTableExpanded((prev) => !prev)}
+                  >
+                    {showTableExpanded ? "✕" : "⤢"}
+                  </button>
+                </div>
+              </div>
+
+              {activeChartRun?.result ? (
+                <>
+                  <DispatchCharts
+                    points={fahrplanPoints}
+                    selected={selected}
+                    onSelect={setSelected}
+                    lang={lang}
+                    chargeLabel={t.refChargeLegend}
+                    dischargeLabel={t.refDischargeLegend}
+                    priceLabel={t.refPriceLegend}
+                    compareLabel={chartSlot === "both" ? t.refCompareLegend : undefined}
+                  />
+                  <div className="dk-interval-bar">
+                    <input
+                      type="range"
+                      aria-label={t.chartSliderLabel}
+                      aria-valuetext={one ? formatClock(one.time, lang) : ""}
+                      min="0"
+                      max={activeChartRun.result.intervals.length - 1}
+                      value={selected}
+                      onChange={(e) => setSelected(Number(e.target.value))}
+                    />
+                    <div className="dk-interval-stats">
+                      <span>
+                        <b>{one ? formatClock(one.time, lang) : "—"}</b> ·{" "}
+                        {one ? `${formatNumber(one.price_eur_mwh, lang)} €/MWh` : "—"}
+                      </span>
+                      <span>
+                        A: <b>{one ? `${formatNumber(one.end_kwh, lang)} kWh` : "—"}</b>
+                        {two ? (
+                          <>
+                            {" "}
+                            · B: <b>{formatNumber(two.end_kwh, lang)} kWh</b>
+                          </>
+                        ) : null}
+                      </span>
+                    </div>
+                  </div>
+
+                  {showTableExpanded && (
+                    <div className="table-wrap dk-table-wrap" tabIndex={0} role="region" aria-label={t.chartShowTable}>
+                      <table className="dk-table">
+                        <thead>
+                          <tr>
+                            <th>Zeit</th>
+                            <th>Preis €/MWh</th>
+                            <th>A Laden kW</th>
+                            <th>A Entladen kW</th>
+                            <th>A Ende kWh</th>
+                            <th>A Marge €</th>
+                            <th>B Ende kWh</th>
+                            <th>B Marge €</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeChartRun.result.intervals.map((row, i) => (
+                            <tr key={row.time}>
+                              <td>{formatClock(row.time, lang)}</td>
+                              <td>{formatNumber(row.price_eur_mwh, lang)}</td>
+                              <td>{formatNumber(row.charge_kw, lang)}</td>
+                              <td>{formatNumber(row.discharge_kw, lang)}</td>
+                              <td>{formatNumber(row.end_kwh, lang)}</td>
+                              <td>{formatMoney(row.margin_eur, lang)}</td>
+                              <td>
+                                {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
+                                  ? formatNumber(rb.result.intervals[i].end_kwh, lang)
+                                  : "—"}
+                              </td>
+                              <td>
+                                {ra?.snapshot_id === rb?.snapshot_id && rb?.result?.intervals[i]
+                                  ? formatMoney(rb.result.intervals[i].margin_eur, lang)
+                                  : "—"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="dk-empty">
+                  <b>{t.chartEmptyTitle}</b>
+                  <p>{t.chartEmptyDesc}</p>
+                </div>
+              )}
+            </section>
+
+            <section className="dk-card dk-config-card">
+              <div className="dk-card-head">
                 <h2>{t.refConfigTitle}</h2>
                 <button
                   type="button"
-                  className="ent-icon-plain"
+                  className="dk-icon-btn"
                   aria-label={t.refResetBtn}
                   title={t.refResetBtn}
                   onClick={resetConfig}
@@ -902,7 +991,7 @@ export default function Home() {
                 </button>
               </div>
 
-              <label className="ent-field">
+              <label className="dk-field">
                 {t.cfgAsset}
                 <select
                   value={assetId || catalog?.assets[0]?.id || ""}
@@ -916,7 +1005,7 @@ export default function Home() {
                 </select>
               </label>
 
-              <label className="ent-field">
+              <label className="dk-field">
                 {t.refZoneLabel}
                 <select
                   value={snapshotId || catalog?.snapshots[0]?.id || ""}
@@ -930,7 +1019,7 @@ export default function Home() {
                 </select>
               </label>
 
-              <label className="ent-field">
+              <label className="dk-field">
                 {t.entPriceSource}
                 <select
                   value={priceSource}
@@ -942,7 +1031,7 @@ export default function Home() {
               </label>
 
               {priceSource === "smard" && (
-                <div className="ent-smard-box">
+                <div className="dk-smard-box">
                   <input
                     type="date"
                     aria-label={t.smardOverline}
@@ -951,19 +1040,19 @@ export default function Home() {
                   />
                   <button
                     type="button"
-                    className="ent-btn-outline-sm"
+                    className="dk-btn-ghost"
                     disabled={smardBusy}
                     onClick={() => void loadSmard()}
                   >
                     {smardBusy ? t.smardLoading : t.smardBtn}
                   </button>
-                  {smardStatus && <div className="ent-smard-note">{smardStatus}</div>}
+                  {smardStatus && <span className="dk-smard-note">{smardStatus}</span>}
                 </div>
               )}
 
-              <div className="ent-reserve-row">
+              <div className="dk-reserve-head">
                 <label htmlFor="reserve">{t.cfgReserve}</label>
-                <div className="ent-reserve-box">
+                <div className="dk-reserve-box">
                   <input
                     id="reserve"
                     type="number"
@@ -977,7 +1066,7 @@ export default function Home() {
                 </div>
               </div>
               <input
-                className="ent-blue-range"
+                className="dk-cyan-range"
                 type="range"
                 aria-label={t.cfgReserve + " Slider"}
                 min="10"
@@ -986,12 +1075,12 @@ export default function Home() {
                 value={Math.min(50, Math.max(10, Number(reserve) || 10))}
                 onChange={(e) => setReserve(e.target.value)}
               />
-              <div className="ent-range-labels">
+              <div className="dk-range-bounds">
                 <span>10 %</span>
                 <span>50 %</span>
               </div>
 
-              <label className="ent-field">
+              <label className="dk-field">
                 {t.refTargetLabel}
                 <select
                   value={targetSlot}
@@ -1002,104 +1091,177 @@ export default function Home() {
                 </select>
               </label>
 
-              <button className="ent-primary-btn" onClick={run} disabled={busy || !catalog}>
+              <button className="dk-primary-btn" onClick={run} disabled={busy || !catalog}>
                 {busy ? t.cfgStarting : t.cfgSubmit}
               </button>
-            </div>
+            </section>
           </div>
 
-          <section className="ent-history" id="historie">
-            <div className="ent-history-head">
-              <h2>{t.histTitle}</h2>
-              {runs.length > 3 && (
-                <button
-                  type="button"
-                  className="ent-btn-outline-sm"
-                  onClick={() => setShowAllRuns((prev) => !prev)}
-                >
-                  {showAllRuns
-                    ? lang === "en"
-                      ? "Show latest 3"
-                      : "Nur letzte 3"
-                    : lang === "en"
-                      ? `All ${runs.length} runs`
-                      : `Alle ${runs.length} anzeigen`}
-                </button>
-              )}
-            </div>
-            {runs.length ? (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label={t.histTitle}>
-                <table className="ent-table">
-                  <thead>
-                    <tr>
-                      <th>{lang === "en" ? "ID" : "Kennung"}</th>
-                      <th>{t.cfgDay}</th>
-                      <th>Reserve</th>
-                      <th>Status</th>
-                      <th>{lang === "en" ? "Margin" : "Marge"}</th>
-                      <th>{t.entExportCol}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(showAllRuns ? runs : runs.slice(0, 3)).map((r) => (
-                      <tr key={r.id}>
-                        <td className="mono">{r.id.slice(0, 8)}</td>
-                        <td>{lookupDay(r.snapshot_id)}</td>
-                        <td>{formatNumber(Number(r.reserve_soc) * 100, lang)} %</td>
-                        <td>
-                          {r.status === "succeeded" ? (
-                            <span className="ent-status-ok">
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                                <circle cx="12" cy="12" r="9" />
-                                <path d="M8.5 12.5l2.2 2.2 4.8-5.2" />
-                              </svg>
-                              {t.entCompleted}
-                            </span>
-                          ) : (
-                            <span className={"status " + r.status}>{r.status}</span>
-                          )}
-                        </td>
-                        <td>{r.result ? formatMoney(r.result.margin_eur, lang) : "—"}</td>
-                        <td className="ent-export-cell">
-                          {r.status === "succeeded" && (
-                            <>
-                              <a href={"/v1/runs/" + r.id + "/export/csv"}>CSV</a>
-                              <a href={"/v1/runs/" + r.id + "/export/pdf"}>PDF</a>
+          {/* Row 4: Bottom Split — Runs History Table + Margin Breakdown Donut */}
+          <div className="dk-bottom-grid">
+            <section className="dk-card dk-history-card" id="historie">
+              <div className="dk-card-head">
+                <h2>{t.histTitle}</h2>
+                {runs.length > 4 && (
+                  <button
+                    type="button"
+                    className="dk-btn-ghost"
+                    onClick={() => setShowAllRuns((prev) => !prev)}
+                  >
+                    {showAllRuns
+                      ? lang === "en"
+                        ? "Latest 4"
+                        : "Letzte 4"
+                      : lang === "en"
+                        ? `All ${runs.length}`
+                        : `Alle ${runs.length}`}
+                  </button>
+                )}
+              </div>
+
+              {runs.length ? (
+                <div className="table-wrap" tabIndex={0} role="region" aria-label={t.histTitle}>
+                  <table className="dk-table">
+                    <thead>
+                      <tr>
+                        <th>{lang === "en" ? "ID" : "Kennung"}</th>
+                        <th>{t.cfgDay}</th>
+                        <th>Reserve</th>
+                        <th>Status</th>
+                        <th>{lang === "en" ? "Margin" : "Marge"}</th>
+                        <th>{t.entExportCol}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(showAllRuns ? runs : runs.slice(0, 4)).map((r) => (
+                        <tr key={r.id}>
+                          <td className="mono">{r.id.slice(0, 8)}</td>
+                          <td>{lookupDay(r.snapshot_id)}</td>
+                          <td>{formatNumber(Number(r.reserve_soc) * 100, lang)} %</td>
+                          <td>
+                            <span className={"dk-badge " + r.status}>{r.status}</span>
+                          </td>
+                          <td className="dk-num-strong">{r.result ? formatMoney(r.result.margin_eur, lang) : "—"}</td>
+                          <td className="dk-export-cell">
+                            {r.status === "succeeded" && (
+                              <>
+                                <a href={"/v1/runs/" + r.id + "/export/csv"}>CSV</a>
+                                <a href={"/v1/runs/" + r.id + "/export/pdf"}>PDF</a>
+                                <button
+                                  type="button"
+                                  className="dk-icon-mini"
+                                  onClick={() => void rerun(r.id)}
+                                  title={t.rerunBtn}
+                                >
+                                  ↻
+                                </button>
+                              </>
+                            )}
+                            {["queued", "running"].includes(r.status) && (
                               <button
                                 type="button"
-                                className="ent-rerun-link"
-                                onClick={() => void rerun(r.id)}
-                                title={t.rerunBtn}
+                                className="dk-btn-ghost"
+                                onClick={() =>
+                                  void api("/v1/runs/" + r.id + "/cancel", { method: "POST" })
+                                    .then(refresh)
+                                    .catch((e) => setError(String(e)))
+                                }
                               >
-                                ↻
+                                {t.cancelBtn}
                               </button>
-                            </>
-                          )}
-                          {["queued", "running"].includes(r.status) && (
-                            <button
-                              type="button"
-                              className="text-button"
-                              onClick={() =>
-                                void api("/v1/runs/" + r.id + "/cancel", { method: "POST" })
-                                  .then(refresh)
-                                  .catch((e) => setError(String(e)))
-                              }
-                            >
-                              {t.cancelBtn}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p>{t.histEmpty}</p>
-            )}
-          </section>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="dk-muted-note">{t.histEmpty}</p>
+              )}
+            </section>
 
-          <footer className="ent-footer">
+            <section className="dk-card dk-mix-card">
+              <div className="dk-card-head">
+                <div>
+                  <h2>{t.dkMixTitle}</h2>
+                  <p className="dk-mix-sub">{t.dkMixSub}</p>
+                </div>
+                <span className="dk-tag tag-teal">EUR</span>
+              </div>
+
+              {mixBreakdown ? (
+                <div className="dk-mix-body">
+                  <svg className="dk-donut" width="118" height="118" viewBox="0 0 120 120" aria-hidden="true">
+                    <circle cx="60" cy="60" r="44" fill="none" stroke="#1d2736" strokeWidth="14" />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="44"
+                      fill="none"
+                      stroke="#2dd4bf"
+                      strokeWidth="14"
+                      strokeDasharray={`${(mixBreakdown.salesPct / 100) * 276.46} 276.46`}
+                      transform="rotate(-90 60 60)"
+                    />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="44"
+                      fill="none"
+                      stroke="#60a5fa"
+                      strokeWidth="14"
+                      strokeDasharray={`${(mixBreakdown.purchasePct / 100) * 276.46} 276.46`}
+                      strokeDashoffset={`${-((mixBreakdown.salesPct / 100) * 276.46)}`}
+                      transform="rotate(-90 60 60)"
+                    />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="44"
+                      fill="none"
+                      stroke="#facc15"
+                      strokeWidth="14"
+                      strokeDasharray={`${(mixBreakdown.degradPct / 100) * 276.46} 276.46`}
+                      strokeDashoffset={`${-(((mixBreakdown.salesPct + mixBreakdown.purchasePct) / 100) * 276.46)}`}
+                      transform="rotate(-90 60 60)"
+                    />
+                    <text x="60" y="57" textAnchor="middle" fill="#f8fafc" fontSize="14" fontWeight="800">
+                      {formatMoney(mixBreakdown.margin, lang)}
+                    </text>
+                    <text x="60" y="73" textAnchor="middle" fill="#a8b8cc" fontSize="9" fontWeight="600">
+                      {t.dkNetMargin}
+                    </text>
+                  </svg>
+
+                  <div className="dk-mix-list">
+                    <div>
+                      <span>
+                        <i className="mx-dot mx-sales" /> {t.dkSales}
+                      </span>
+                      <b>{formatMoney(mixBreakdown.sales, lang)}</b>
+                    </div>
+                    <div>
+                      <span>
+                        <i className="mx-dot mx-buy" /> {t.dkPurchase}
+                      </span>
+                      <b>{formatMoney(mixBreakdown.purchase, lang)}</b>
+                    </div>
+                    <div>
+                      <span>
+                        <i className="mx-dot mx-deg" /> {t.dkDegrad}
+                      </span>
+                      <b>{formatMoney(mixBreakdown.degrad, lang)}</b>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="dk-muted-note">{t.chartEmptyDesc}</p>
+              )}
+            </section>
+          </div>
+
+          <footer className="dk-footer">
             <span>{t.footerLeft}</span>
             <span>{t.footerRight}</span>
           </footer>
