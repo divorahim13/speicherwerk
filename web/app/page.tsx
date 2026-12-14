@@ -532,11 +532,18 @@ export default function Home() {
                 </button>
               </>
             ) : (
-              authSession?.login_available && (
-                <a className="dk-btn-ghost" href="/auth/login">
-                  {t.authSignIn} ↗
-                </a>
-              )
+              <>
+                {authSession?.demo_available !== false && (
+                  <a className="dk-btn-ghost" href="/workspace?demo=1">
+                    {t.hrdDemoNavBtn} ↗
+                  </a>
+                )}
+                {authSession?.login_available && (
+                  <a className="dk-btn-ghost" href="/auth/login">
+                    {t.authSignIn} ↗
+                  </a>
+                )}
+              </>
             )}
             <span className="dk-date-chip">
               {selectedSnapshot ? formatDayPill(selectedSnapshot.day, lang) : formatDayPill(smardDay, lang)}

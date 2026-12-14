@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { performLogout, readCsrfCookie } from "../authClient";
+import { performDemoLogin, performLogout, readCsrfCookie } from "../authClient";
 import { COPY, formatMoney, type Lang } from "../i18n";
 
 type Workspace = { id: string; name: string; role: string };
 type Identity = {
   authenticated: boolean;
   login_available: boolean;
+  demo_available?: boolean;
+  demo_mode?: boolean;
   subject?: string;
   workspaces: Workspace[];
 };
@@ -158,8 +160,10 @@ export default function WorkspacePage() {
   const [assetName, setAssetName] = useState("Standard-Speicher 100 kWh");
   const [showTeamSettings, setShowTeamSettings] = useState(false);
   const [quickRunning, setQuickRunning] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
   const resultsRef = useRef<HTMLElement | null>(null);
   const autoCreateAttempted = useRef(false);
+  const autoDemoAttempted = useRef(false);
   const [config, setConfig] = useState<Record<string, string>>(defaults);
   const [day, setDay] = useState("2026-12-13");
   const [file, setFile] = useState<File | null>(null);
@@ -236,11 +240,39 @@ export default function WorkspacePage() {
     if (currentBase.current === base) setBacktests(details);
   }, [base, role]);
 
+  const startDemoSession = useCallback(async () => {
+    setDemoBusy(true);
+    setError("");
+    try {
+      const created = await performDemoLogin();
+      const reloaded = await loadIdentity();
+      const savedLang = localStorage.getItem("sw-lang") === "en" ? "en" : "de";
+      setActive(created.workspace_id || (reloaded.workspaces[0]?.id ?? ""));
+      setMessage(COPY[savedLang].wsAutoCreated);
+      if (window.location.search.includes("demo=1")) {
+        window.history.replaceState(null, "", "/workspace");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Demo login failed");
+    } finally {
+      setDemoBusy(false);
+    }
+  }, [loadIdentity]);
+
   useEffect(() => {
     let activeMount = true;
+    const params = new URLSearchParams(window.location.search);
+    const wantsAutoDemo = params.get("demo") === "1" && params.get("signed_out") !== "1";
     void loadIdentity()
       .then(async (result) => {
-        if (!activeMount || !result.authenticated) return;
+        if (!activeMount) return;
+        if (!result.authenticated) {
+          if (wantsAutoDemo && result.demo_available !== false && !autoDemoAttempted.current) {
+            autoDemoAttempted.current = true;
+            await startDemoSession();
+          }
+          return;
+        }
         if (result.workspaces.length === 0 && !autoCreateAttempted.current) {
           autoCreateAttempted.current = true;
           const made = await call<Workspace>("/auth/workspaces", {
@@ -265,7 +297,7 @@ export default function WorkspacePage() {
     return () => {
       activeMount = false;
     };
-  }, [loadIdentity]);
+  }, [loadIdentity, startDemoSession]);
 
   useEffect(() => {
     setAssets([]);
@@ -574,7 +606,13 @@ export default function WorkspacePage() {
             <span className="dk-avatar">SW</span>
             <div>
               <strong>{identity?.authenticated ? t.workspaceLink : t.entDemoAccount}</strong>
-              <small>{identity?.authenticated ? "OIDC · Auth0" : t.entDemoMode}</small>
+              <small>
+                {identity?.authenticated
+                  ? identity.demo_mode
+                    ? t.wsDemoBadge
+                    : "OIDC · Auth0"
+                  : t.entDemoMode}
+              </small>
             </div>
           </a>
         </div>
@@ -589,7 +627,13 @@ export default function WorkspacePage() {
           <div className="dk-top-actions">
             <span className="dk-status-chip">
               <i className={identity?.authenticated ? "led-green" : "led-amber"} />
-              {!identity ? t.authCheckingBadge : identity.authenticated ? "OIDC" : t.entDemoMode}
+              {!identity
+                ? t.authCheckingBadge
+                : identity.authenticated
+                  ? identity.demo_mode
+                    ? t.wsDemoBadge
+                    : "OIDC"
+                  : t.entDemoMode}
             </span>
             <a className="dk-btn-ghost" href="/">
               {t.wsBack}
@@ -626,14 +670,29 @@ export default function WorkspacePage() {
         ) : !identity.authenticated ? (
           <section className="panel">
             <h2>{t.wsAuthTitle}</h2>
-            <p>{t.wsAuthDesc}</p>
-            {identity.login_available ? (
-              <a className="link-button" href="/auth/login">
-                {t.wsAuthBtn}
-              </a>
-            ) : (
-              <p>{t.wsAuthMissing}</p>
-            )}
+            <p>{identity.demo_available !== false ? t.wsDemoSub : t.wsAuthDesc}</p>
+            <div className="quick-actions">
+              {identity.demo_available !== false && (
+                <button
+                  type="button"
+                  className="small-button"
+                  disabled={demoBusy}
+                  onClick={() => void startDemoSession()}
+                >
+                  {demoBusy ? t.wsDemoLoginBusy : t.wsDemoLoginBtn}
+                </button>
+              )}
+              {identity.login_available ? (
+                <a
+                  className={identity.demo_available !== false ? "secondary-button" : "link-button"}
+                  href="/auth/login"
+                >
+                  {t.wsAuthBtn}
+                </a>
+              ) : (
+                identity.demo_available === false && <p>{t.wsAuthMissing}</p>
+              )}
+            </div>
           </section>
         ) : (
           <>

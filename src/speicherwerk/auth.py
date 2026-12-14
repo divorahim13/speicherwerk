@@ -4,7 +4,10 @@ import hashlib
 import hmac
 import os
 import secrets
+import time
+from collections import deque
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any, cast
 from urllib.parse import urlencode, urlparse
 from uuid import uuid4
@@ -23,6 +26,23 @@ from .identity import Identity
 router = APIRouter(prefix="/auth")
 oauth = OAuth()
 ready = False
+DEMO_SANDBOX_ISSUER = "https://demo-sandbox.speicherwerk.invalid"
+_DEMO_RATE_WINDOW_SEC = 60.0
+_DEMO_RATE_LIMIT = 30
+_demo_hits: deque[float] = deque()
+_demo_lock = Lock()
+
+
+def _demo_enabled() -> bool:
+    return os.environ.get("SW_DISABLE_DEMO_LOGIN", "").strip() != "1"
+
+
+def _is_secure_request(request: Request) -> bool:
+    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    app_origin = os.environ.get("SW_APP_ORIGIN", "").strip()
+    return (
+        request.url.scheme == "https" or forwarded == "https" or app_origin.startswith("https://")
+    )
 
 
 def _digest(value: str) -> str:
@@ -175,14 +195,25 @@ async def callback(request: Request) -> Response:
 def session_info(request: Request) -> dict[str, Any]:
     from .local import engine
 
+    demo_avail = _demo_enabled()
     token = request.cookies.get("sw_session")
     if not token:
-        return {"authenticated": False, "login_available": ready, "workspaces": []}
+        return {
+            "authenticated": False,
+            "login_available": ready,
+            "demo_available": demo_avail,
+            "workspaces": [],
+        }
     with Session(engine) as db:
         try:
             user = read_session(db, token, None, mutation=False)
         except HTTPException:
-            return {"authenticated": False, "login_available": ready, "workspaces": []}
+            return {
+                "authenticated": False,
+                "login_available": ready,
+                "demo_available": demo_avail,
+                "workspaces": [],
+            }
         workspaces = (
             db.execute(
                 text("""
@@ -196,9 +227,51 @@ def session_info(request: Request) -> dict[str, Any]:
         return {
             "authenticated": True,
             "login_available": ready,
+            "demo_available": demo_avail,
+            "demo_mode": user.issuer == DEMO_SANDBOX_ISSUER,
             "subject": user.subject,
             "workspaces": [dict(row) for row in workspaces],
         }
+
+
+@router.post("/demo-session", status_code=201)
+def create_demo_session(request: Request, response: Response) -> dict[str, Any]:
+    """Provision an isolated sandbox identity and pre-filled Demo Workspace for HR reviewers."""
+    if not _demo_enabled():
+        raise HTTPException(403, "demo login is disabled")
+    now = time.monotonic()
+    with _demo_lock:
+        while _demo_hits and now - _demo_hits[0] > _DEMO_RATE_WINDOW_SEC:
+            _demo_hits.popleft()
+        if len(_demo_hits) >= _DEMO_RATE_LIMIT:
+            raise HTTPException(429, "too many demo sessions created; try again shortly")
+        _demo_hits.append(now)
+
+    from .local import engine
+
+    identity = Identity(DEMO_SANDBOX_ISSUER, f"hrd-demo-{uuid4().hex[:10]}")
+    demo_id = str(uuid4())
+    with Session(engine) as db, db.begin():
+        session, csrf = create_session(db, identity, None)
+        db.execute(
+            text("SELECT sw_create_workspace(:id,:name,:issuer,:subject)"),
+            {
+                "id": demo_id,
+                "name": "Demo Workspace (Pre-filled)",
+                "issuer": identity.issuer,
+                "subject": identity.subject,
+            },
+        )
+        seed_demo_workspace(db, demo_id)
+
+    secure = _is_secure_request(request)
+    response.set_cookie(
+        "sw_session", session, httponly=True, secure=secure, samesite="lax", max_age=28800, path="/"
+    )
+    response.set_cookie(
+        "sw_csrf", csrf, httponly=False, secure=secure, samesite="lax", max_age=28800, path="/"
+    )
+    return {"workspace_id": demo_id, "demo_mode": True}
 
 
 class WorkspaceInput(BaseModel):
@@ -285,7 +358,7 @@ def logout(request: Request) -> Response:
     if not token:
         raise HTTPException(401, "authentication required")
     with Session(engine) as db, db.begin():
-        read_session(db, token, request.headers.get("x-csrf-token"), mutation=True)
+        user = read_session(db, token, request.headers.get("x-csrf-token"), mutation=True)
         db.execute(
             text("UPDATE sw_web_sessions SET revoked_at=now() WHERE token_hash=:hash"),
             {"hash": _digest(token)},
@@ -296,7 +369,12 @@ def logout(request: Request) -> Response:
     issuer = os.environ.get("SW_OIDC_ISSUER", "").rstrip("/")
     client_id = os.environ.get("SW_OIDC_CLIENT_ID", "")
     app_origin = os.environ.get("SW_APP_ORIGIN", "").rstrip("/")
-    if issuer.endswith(".auth0.com") and client_id and app_origin:
+    if (
+        issuer.endswith(".auth0.com")
+        and client_id
+        and app_origin
+        and user.issuer.rstrip("/") == issuer
+    ):
         query = urlencode({"client_id": client_id, "returnTo": app_origin})
         response.headers["x-oidc-logout-url"] = f"{issuer}/v2/logout?{query}"
     return response

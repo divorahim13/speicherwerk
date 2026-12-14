@@ -1,6 +1,8 @@
 export type AuthSession = {
   authenticated: boolean;
   login_available: boolean;
+  demo_available?: boolean;
+  demo_mode?: boolean;
   subject?: string;
   workspaces: { id: string; name: string; role: string }[];
 };
@@ -13,7 +15,20 @@ export function readCsrfCookie(): string {
 export async function fetchAuthSession(): Promise<AuthSession> {
   const response = await fetch("/auth/session", { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
-    return { authenticated: false, login_available: false, workspaces: [] };
+    return { authenticated: false, login_available: false, demo_available: false, workspaces: [] };
+  }
+  return response.json();
+}
+
+export async function performDemoLogin(): Promise<{ workspace_id: string }> {
+  const response = await fetch("/auth/demo-session", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({ detail: "Demo login failed" }));
+    throw new Error(typeof data.detail === "string" ? data.detail : "Demo login failed");
   }
   return response.json();
 }

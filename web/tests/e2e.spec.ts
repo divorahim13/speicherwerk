@@ -130,3 +130,21 @@ test("Apache ECharts renders dual-axis Fahrplan chart, ESP32 telemetry filter wo
   await expect(page.getByText(/You have been securely signed out/i)).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("HRD auto-login via /workspace?demo=1 provisions Demo Workspace without credentials and signs out cleanly", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/workspace?demo=1");
+  await expect(page.getByRole("banner").getByText("DEMO-SANDBOX", { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByRole("combobox", { name: "Arbeitsbereich", exact: true })).toContainText(
+    "Demo Workspace (Pre-filled)",
+  );
+  await expect(page.getByRole("button", { name: /Komplette Simulation ausführen/ })).toBeVisible();
+  await page.getByRole("button", { name: "Abmelden", exact: true }).click();
+  await expect(page.getByRole("button", { name: /1-Klick HRD Demo-Zugang/i })).toBeVisible();
+  expect(errors).toEqual([]);
+});
