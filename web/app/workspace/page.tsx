@@ -212,6 +212,14 @@ export default function WorkspacePage() {
     return result;
   }, []);
 
+  const setIfChanged = <T,>(
+    setter: React.Dispatch<React.SetStateAction<T>>,
+    next: T,
+  ) => {
+    const serialized = JSON.stringify(next);
+    setter((prev) => (JSON.stringify(prev) === serialized ? prev : next));
+  };
+
   const refresh = useCallback(async () => {
     if (!base) return;
     const [a, s, r] = await Promise.all([
@@ -220,9 +228,9 @@ export default function WorkspacePage() {
       call<Run[]>(base + "/runs"),
     ]);
     if (currentBase.current !== base) return;
-    setAssets(a);
-    setSnapshots(s);
-    setRuns(r);
+    setIfChanged(setAssets, a);
+    setIfChanged(setSnapshots, s);
+    setIfChanged(setRuns, r);
     setAsset((prev) => (prev && a.some((x) => x.id === prev) ? prev : (a[0]?.id ?? "")));
     setSnapshot((prev) => (prev && s.some((x) => x.id === prev) ? prev : (s[0]?.id ?? "")));
     const autoBt = pickConsecutiveSnapshotIds(s);
@@ -231,14 +239,21 @@ export default function WorkspacePage() {
     );
     if (role === "owner") {
       const m = await call<Member[]>(base + "/members");
-      if (currentBase.current === base) setMembers(m);
+      if (currentBase.current === base) setIfChanged(setMembers, m);
     } else setMembers([]);
     const summaries = await call<{ id: string }[]>(base + "/backtests");
     const details = await Promise.all(
       summaries.slice(0, 10).map((x) => call<Backtest>(base + "/backtests/" + x.id)),
     );
-    if (currentBase.current === base) setBacktests(details);
+    if (currentBase.current === base) setIfChanged(setBacktests, details);
   }, [base, role]);
+
+  const scrollToResults = useCallback(() => {
+    const el = resultsRef.current;
+    if (!el) return;
+    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16);
+    window.scrollTo({ top, behavior: "auto" });
+  }, []);
 
   const startDemoSession = useCallback(async () => {
     setDemoBusy(true);
@@ -299,6 +314,13 @@ export default function WorkspacePage() {
     };
   }, [loadIdentity, startDemoSession]);
 
+  const hasPendingJobs = useMemo(
+    () =>
+      runs.some((r) => r.status === "queued" || r.status === "running") ||
+      backtests.some((b) => !b.complete),
+    [runs, backtests],
+  );
+
   useEffect(() => {
     setAssets([]);
     setSnapshots([]);
@@ -312,14 +334,26 @@ export default function WorkspacePage() {
     setSnapshot("");
     if (!base) return;
     void refresh().catch((e) => setError(e.message));
-    const timer = setInterval(() => void refresh().catch((e) => setError(e.message)), 4000);
-    return () => clearInterval(timer);
   }, [base, refresh]);
 
   useEffect(() => {
-    setComparison(null);
+    if (!base || !hasPendingJobs) return;
+    const timer = setInterval(() => void refresh().catch((e) => setError(e.message)), 2500);
+    return () => clearInterval(timer);
+  }, [base, hasPendingJobs, refresh]);
+
+  const compareRunA = useMemo(() => runs.find((r) => r.id === compareA), [runs, compareA]);
+  const compareRunB = useMemo(() => runs.find((r) => r.id === compareB), [runs, compareB]);
+  const compareMismatch = Boolean(
+    compareRunA && compareRunB && compareRunA.snapshot_id !== compareRunB.snapshot_id,
+  );
+
+  useEffect(() => {
     setIntervalIndex(0);
-    if (!base || !compareA || !compareB) return;
+    if (!base || !compareA || !compareB || compareMismatch) {
+      setComparison(null);
+      return;
+    }
     let live = true;
     void call<Compared>(
       base + "/compare?a=" + encodeURIComponent(compareA) + "&b=" + encodeURIComponent(compareB),
@@ -328,12 +362,15 @@ export default function WorkspacePage() {
         if (live) setComparison(x);
       })
       .catch((e) => {
-        if (live) setError(e.message);
+        if (live) {
+          setComparison(null);
+          setError(e.message);
+        }
       });
     return () => {
       live = false;
     };
-  }, [base, compareA, compareB]);
+  }, [base, compareA, compareB, compareMismatch]);
 
   useEffect(() => {
     if (compareA || compareB) return;
@@ -447,6 +484,7 @@ export default function WorkspacePage() {
   const runQuickDemo = () =>
     perform(async () => {
       if (!base) return;
+      const initialScrollY = window.scrollY;
       setQuickRunning(true);
       try {
         let targetAssetId = asset || (assets[0]?.id ?? "");
@@ -487,7 +525,9 @@ export default function WorkspacePage() {
         }
         await refresh();
         setMessage(t.wsQuickDone);
-        resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (Math.abs(window.scrollY - initialScrollY) < 40) {
+          requestAnimationFrame(() => scrollToResults());
+        }
       } finally {
         setQuickRunning(false);
       }
@@ -885,9 +925,7 @@ export default function WorkspacePage() {
                       <button
                         type="button"
                         className="secondary-button"
-                        onClick={() =>
-                          resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-                        }
+                        onClick={scrollToResults}
                       >
                         {t.wsQuickScrollBtn}
                       </button>
@@ -906,11 +944,17 @@ export default function WorkspacePage() {
                         <option value="">{t.wsSelectPrompt}</option>
                         {runs
                           .filter((r) => r.status === "succeeded")
-                          .map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.id.slice(0, 8)} · {formatMoney(r.margin_eur ?? "0", lang)}
-                            </option>
-                          ))}
+                          .map((r) => {
+                            const snapDay =
+                              snapshots.find((s) => s.id === r.snapshot_id)?.day ?? "";
+                            return (
+                              <option key={r.id} value={r.id}>
+                                {r.id.slice(0, 8)} · {snapDay} ·{" "}
+                                {Math.round(Number(r.reserve_soc) * 100)} % ·{" "}
+                                {formatMoney(r.margin_eur ?? "0", lang)}
+                              </option>
+                            );
+                          })}
                       </select>
                     </label>
                     <label>
@@ -919,14 +963,25 @@ export default function WorkspacePage() {
                         <option value="">{t.wsSelectPrompt}</option>
                         {runs
                           .filter((r) => r.status === "succeeded")
-                          .map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.id.slice(0, 8)} · {formatMoney(r.margin_eur ?? "0", lang)}
-                            </option>
-                          ))}
+                          .map((r) => {
+                            const snapDay =
+                              snapshots.find((s) => s.id === r.snapshot_id)?.day ?? "";
+                            return (
+                              <option key={r.id} value={r.id}>
+                                {r.id.slice(0, 8)} · {snapDay} ·{" "}
+                                {Math.round(Number(r.reserve_soc) * 100)} % ·{" "}
+                                {formatMoney(r.margin_eur ?? "0", lang)}
+                              </option>
+                            );
+                          })}
                       </select>
                     </label>
                   </div>
+                  {compareMismatch && (
+                    <div className="dk-error" role="status">
+                      {t.resMismatch}
+                    </div>
+                  )}
                   {comparison && (
                     <>
                       <div className="method">

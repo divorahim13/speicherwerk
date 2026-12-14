@@ -144,6 +144,15 @@ test("HRD auto-login via /workspace?demo=1 provisions Demo Workspace without cre
     "Demo Workspace (Pre-filled)",
   );
   await expect(page.getByRole("button", { name: /Komplette Simulation ausführen/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Ergebnisse & Vergleich ansehen/ })).toBeVisible({
+    timeout: 15000,
+  });
+  await page.getByRole("button", { name: /Ergebnisse & Vergleich ansehen/ }).click();
+  await expect(page.getByText(/Unterschied B − A/)).toBeVisible({ timeout: 10000 });
+  const scrollBeforeWait = await page.evaluate(() => window.scrollY);
+  await page.waitForTimeout(800);
+  const scrollAfterWait = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(scrollAfterWait - scrollBeforeWait)).toBeLessThan(5);
   await page.getByRole("button", { name: "Abmelden", exact: true }).click();
   await expect(page.getByRole("button", { name: /1-Klick HRD Demo-Zugang/i })).toBeVisible();
   expect(errors).toEqual([]);
