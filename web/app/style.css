@@ -234,4 +234,48 @@ input[type="file"]{padding:8px 12px}
 @media(max-width:780px){.dk-shell{flex-direction:column}.dk-sidebar{width:100%;flex:none;border-right:0;border-bottom:1px solid #1a2332;padding:10px 14px;gap:8px}.dk-brand{padding:2px 0 6px;border-bottom:0}.dk-nav{flex-direction:row;flex-wrap:wrap;gap:6px}.dk-nav a{padding:7px 10px;font-size:12px}.dk-sidebar-bottom{display:none}.dk-hw-row{grid-template-columns:1fr}.dk-node-flow{grid-column:auto;order:0}}
 @media(max-width:520px){.dk-kpi-row{grid-template-columns:1fr}.dk-top-actions{gap:6px}.dk-status-chip,.dk-sandbox-chip,.dk-date-chip,.dk-btn-ghost,.dk-btn-cyan{height:28px;font-size:11px;padding:0 9px}.dk-mix-body{justify-content:center}}
 @media(max-width:360px){.dk-chart-tools{width:100%;justify-content:space-between}.dk-chart-tools select{flex:1;min-width:0}.dk-pill-track{height:52px}}
+/* Unified dark cockpit styling for /workspace */
+.dk-workspace-shell .dk-ws-main{gap:clamp(12px,1.4vw,16px)}
+.dk-workspace-shell .panel{background:#10161f;border:1px solid #1d2736;border-radius:12px;padding:clamp(14px,1.8vw,22px);box-shadow:none;margin-bottom:0}
+.dk-workspace-shell .panel p{color:#b4c2d4;margin:6px 0 14px}
+.dk-workspace-shell .quick-demo-panel{border-left:3px solid #2dd4bf;background:#10161f}
+.dk-workspace-shell .quick-kpis{gap:10px;margin:14px 0 16px}
+.dk-workspace-shell .quick-kpi{background:#0b1017;border:1px solid #1e2a3b;border-radius:10px;padding:12px 14px}
+.dk-workspace-shell .quick-kpi small{color:#a8b8cc;font-family:var(--font-mono),monospace;font-size:10px}
+.dk-workspace-shell .quick-kpi strong{color:#f8fafc;font-family:var(--font-display),var(--font-sans),sans-serif;font-size:clamp(1.18rem,1rem + 0.65vw,1.5rem);font-variant-numeric:tabular-nums}
+.dk-workspace-shell .overline{color:#5eead4;font-family:var(--font-mono),monospace;font-size:10px;letter-spacing:.12em}
+.dk-workspace-shell h2,.dk-workspace-shell h3{color:#f8fafc;font-family:var(--font-display),var(--font-sans),sans-serif}
+.dk-workspace-shell label{color:#cbd5e1;font-size:12px;font-weight:600}
+.dk-workspace-shell input,.dk-workspace-shell select,.dk-workspace-shell textarea{background:#0b1017;color:#f8fafc;border:1px solid #263549;border-radius:7px;font-family:var(--font-sans),sans-serif;font-size:clamp(0.75rem,0.72rem + 0.14vw,0.82rem)}
+.dk-workspace-shell input[type="file"]{padding:8px 10px;color:#cbd5e1}
+.dk-workspace-shell .check input{width:18px;height:18px;margin:0;accent-color:#38bdf8}
+.dk-workspace-shell .field-note{color:#a8b8cc;font-size:11px}
+.dk-workspace-shell .notice{background:rgba(45,212,191,.1);border:1px solid rgba(45,212,191,.35);border-left:3px solid #2dd4bf;color:#ccfbf1;border-radius:9px;margin-bottom:0}
+.dk-workspace-shell .notice b{color:#5eead4}
+.dk-workspace-shell .badge,.dk-workspace-shell .badge.soft{background:rgba(56,189,248,.12);border:1px solid rgba(56,189,248,.35);color:#7dd3fc;font-family:var(--font-mono),monospace;border-radius:999px;padding:4px 10px}
+.dk-workspace-shell .small-button,.dk-workspace-shell .link-button{background:#38bdf8;color:#04111d;border-radius:8px;font-family:var(--font-sans),sans-serif;font-weight:700;min-height:38px;padding:8px 15px;display:inline-flex;align-items:center;justify-content:center}
+.dk-workspace-shell .small-button:hover,.dk-workspace-shell .link-button:hover{background:#7dd3fc}
+.dk-workspace-shell .small-button:disabled{opacity:.45;cursor:not-allowed}
+.dk-workspace-shell .secondary-button{background:#0b1017;border:1px solid #263549;color:#f8fafc;border-radius:8px;min-height:38px;padding:8px 14px;font-family:var(--font-sans),sans-serif;font-weight:600}
+.dk-workspace-shell .secondary-button:hover{background:#182231;border-color:#3b5270}
+.dk-workspace-shell .text-button{color:#fca5a5;background:transparent;font-weight:700}
+.dk-workspace-shell .table-wrap{width:100%;max-width:100%;overflow-x:auto;border:1px solid #1d2736;border-radius:9px;background:#0b1017;margin-top:10px}
+.dk-workspace-shell table th{background:#0d131c;color:#b4c2d4;border-bottom:1px solid #1d2736;font-family:var(--font-mono),monospace;font-size:10.5px}
+.dk-workspace-shell table td{color:#e2e8f0;border-bottom:1px solid #17202d;font-size:12px}
+.dk-workspace-shell main a:not(.link-button){color:#7dd3fc;font-weight:600;text-decoration:none}
+.dk-workspace-shell main a:not(.link-button):hover{text-decoration:underline}
+.dk-workspace-shell .method{background:#0b1017;border:1px solid #1e2a3b;color:#cbd5e1;border-radius:9px;margin-top:16px}
+.dk-workspace-shell .method b{color:#f8fafc}
+.dk-workspace-shell .interval-detail{background:#0b1017;border:1px solid #1e2a3b;border-radius:9px;margin-top:10px}
+.dk-workspace-shell .interval-detail small{color:#a8b8cc;font-family:var(--font-mono),monospace}
+.dk-workspace-shell .interval-detail strong{color:#f8fafc;font-family:var(--font-mono),monospace;font-size:clamp(0.82rem,0.78rem + 0.18vw,0.95rem)}
+.dk-workspace-shell .interval-slider{background:transparent;border:0;accent-color:#38bdf8}
+.dk-workspace-shell .csv-preview{background:#0b1017;border:1px solid #223044;color:#cbd5e1;border-radius:9px}
+.dk-workspace-shell .csv-issues{color:#fca5a5}
+.dk-workspace-shell .dk-csv-ok{color:#5eead4;font-weight:600}
+.dk-workspace-shell details{color:#7dd3fc}
+.dk-workspace-shell .private-main ul,.dk-workspace-shell main ul{color:#cbd5e1}
+.dk-workspace-shell .team-drawer,.dk-workspace-shell .team-drawer-members{border-top:1px solid #1d2736}
+.dk-workspace-shell .private-grid{margin:14px 0}
+@media(max-width:780px){.dk-workspace-shell .private-grid,.dk-workspace-shell .param-grid{grid-template-columns:1fr}.dk-workspace-shell .inline{flex-direction:column;align-items:stretch}.dk-workspace-shell .quick-actions button{width:100%}}
 

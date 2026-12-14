@@ -526,39 +526,101 @@ export default function WorkspacePage() {
     });
 
   return (
-    <div className="private-shell">
-      <header className="private-header">
-        <a href="/">{t.wsBack}</a>
-        <span>{t.wsHeaderTag}</span>
-        <div className="header-actions" style={{ marginLeft: "auto" }}>
-          <div className="lang-switch" role="group" aria-label="Language">
-            <button type="button" aria-pressed={lang === "de"} onClick={() => setLang("de")}>
-              DE
-            </button>
-            <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")}>
-              EN
-            </button>
+    <div className="dk-shell dk-workspace-shell">
+      <aside className="dk-sidebar">
+        <a className="dk-brand" href="/">
+          <img
+            className="dk-brand-logo"
+            src="/brand/speicherwerk-mark.png"
+            width={34}
+            height={34}
+            alt="SpeicherWerk Logo"
+          />
+          <span className="dk-brand-text">
+            <strong>SpeicherWerk</strong>
+            <small>BESS DISPATCH</small>
+          </span>
+        </a>
+
+        <nav className="dk-nav" aria-label={t.entNavAnalysis}>
+          <a href="/#vergleich">
+            <span>{t.navCompare}</span>
+          </a>
+          <a href="/#fahrplan">
+            <span>{t.navSchedule}</span>
+          </a>
+          <a href="/#historie">
+            <span>{t.navHistory}</span>
+          </a>
+          <a className="active" href="/workspace">
+            <span>{t.workspaceLink}</span>
+            <i className="dk-live-badge">RLS</i>
+          </a>
+        </nav>
+
+        <div className="dk-sidebar-bottom">
+          <div className="dk-engine-box">
+            <small>{t.dkEngineStatus}</small>
+            <div className="dk-engine-val">
+              <strong>POSTGRES RLS</strong>
+              <span>NON-SU</span>
+            </div>
+            <div className="dk-engine-bar" aria-hidden="true">
+              <span />
+            </div>
           </div>
-          {identity?.authenticated && (
-            <button className="small-button" onClick={logout} style={{ marginLeft: 0 }}>
-              {t.wsLogout}
-            </button>
-          )}
+
+          <a className="dk-account-card" href="/">
+            <span className="dk-avatar">SW</span>
+            <div>
+              <strong>{identity?.authenticated ? t.workspaceLink : t.entDemoAccount}</strong>
+              <small>{identity?.authenticated ? "OIDC · Auth0" : t.entDemoMode}</small>
+            </div>
+          </a>
         </div>
-      </header>
-      <main className="private-main">
-        <div className="overline">SPEICHERWERK / PROFESSIONAL</div>
-        <h1>{t.wsTitle}</h1>
-        {error && (
-          <div role="alert" className="error">
-            {error}
+      </aside>
+
+      <div className="dk-content">
+        <header className="dk-topbar">
+          <div className="dk-title-cluster">
+            <h1>{t.wsTitle}</h1>
+            <p className="dk-subtitle">{t.wsHeaderTag}</p>
           </div>
-        )}
-        {message && (
-          <div role="status" className="notice">
-            {message}
+          <div className="dk-top-actions">
+            <span className="dk-status-chip">
+              <i className={identity?.authenticated ? "led-green" : "led-amber"} />
+              {!identity ? t.authCheckingBadge : identity.authenticated ? "OIDC" : t.entDemoMode}
+            </span>
+            <a className="dk-btn-ghost" href="/">
+              {t.wsBack}
+            </a>
+            <div className="dk-lang" role="group" aria-label="Language">
+              <button type="button" aria-pressed={lang === "de"} onClick={() => setLang("de")}>
+                DE
+              </button>
+              <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")}>
+                EN
+              </button>
+            </div>
+            {identity?.authenticated && (
+              <button className="dk-btn-cyan" onClick={logout}>
+                {t.wsLogout}
+              </button>
+            )}
           </div>
-        )}
+        </header>
+
+        <main className="dk-main dk-ws-main">
+          {error && (
+            <div role="alert" className="dk-error">
+              {error}
+            </div>
+          )}
+          {message && (
+            <div role="status" className="notice">
+              {message}
+            </div>
+          )}
         {!identity ? (
           <p>{t.wsAuthLoading}</p>
         ) : !identity.authenticated ? (
@@ -1035,7 +1097,9 @@ export default function WorkspacePage() {
                           {csvSummary.issues.length}
                         </p>
                         {csvSummary.issues.length === 0 ? (
-                          <p style={{ color: "#245b37", margin: "6px 0 0" }}>{t.wsPreviewOk}</p>
+                          <p className="dk-csv-ok" style={{ margin: "6px 0 0" }}>
+                            {t.wsPreviewOk}
+                          </p>
                         ) : (
                           <>
                             <ul className="csv-issues">
@@ -1159,7 +1223,8 @@ export default function WorkspacePage() {
             )}
           </>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
