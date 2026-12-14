@@ -132,12 +132,13 @@ export default function DispatchCharts({
       {
         animation: false,
         backgroundColor: "transparent",
+        textStyle: { fontFamily: "var(--font-sans), system-ui, sans-serif" },
         grid: { left: 48, right: 50, top: 30, bottom: 26 },
         tooltip: {
           trigger: "axis",
           backgroundColor: "#0f172a",
           borderColor: "#334155",
-          textStyle: { color: "#f8fafc", fontSize: 12 },
+          textStyle: { color: "#f8fafc", fontSize: 12, fontFamily: "var(--font-sans), system-ui, sans-serif" },
           axisPointer: { type: "shadow" },
           valueFormatter: (value: unknown) => formatNumber(Number(value), lang),
         },
@@ -149,6 +150,7 @@ export default function DispatchCharts({
           axisLabel: {
             color: "#a8b8cc",
             fontSize: 11,
+            fontFamily: "var(--font-mono), monospace",
             hideOverlap: true,
             interval: Math.max(0, Math.floor(labels.length / 8) - 1),
           },
@@ -165,6 +167,7 @@ export default function DispatchCharts({
             axisLabel: {
               color: "#a8b8cc",
               fontSize: 11,
+              fontFamily: "var(--font-mono), monospace",
               formatter: (v: number) => (v > 0 ? `+${formatNumber(v, lang)}` : `${formatNumber(v, lang)}`),
             },
           },
@@ -179,6 +182,7 @@ export default function DispatchCharts({
             axisLabel: {
               color: "#facc15",
               fontSize: 11,
+              fontFamily: "var(--font-mono), monospace",
               formatter: (v: number) => `${formatNumber(v, lang)}`,
             },
           },

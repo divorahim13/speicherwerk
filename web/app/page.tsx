@@ -454,11 +454,15 @@ export default function Home() {
     <div className="dk-shell">
       <aside className="dk-sidebar">
         <a className="dk-brand" href="#vergleich">
-          <span className="dk-brand-mark" aria-hidden="true">
-            ⚡
-          </span>
-          <span>
-            SpeicherWerk
+          <img
+            className="dk-brand-logo"
+            src="/brand/speicherwerk-mark.png"
+            width={34}
+            height={34}
+            alt="SpeicherWerk Logo"
+          />
+          <span className="dk-brand-text">
+            <strong>SpeicherWerk</strong>
             <small>BESS DISPATCH</small>
           </span>
         </a>
