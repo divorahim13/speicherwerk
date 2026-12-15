@@ -180,22 +180,39 @@ export default function Home() {
     return r;
   }, []);
 
+  const hasPendingRuns = useMemo(
+    () =>
+      runs.some(
+        (r) =>
+          r.status === "queued" || r.status === "running" || r.status === "cancel_requested",
+      ),
+    [runs],
+  );
+
   useEffect(() => {
     let alive = true;
-    const load = async () => {
-      try {
-        await refresh();
-      } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : "Verbindung fehlgeschlagen");
-      }
+    void refresh().catch((e) => {
+      if (alive) setError(e instanceof Error ? e.message : "Verbindung fehlgeschlagen");
+    });
+    return () => {
+      alive = false;
     };
-    void load();
-    const timer = setInterval(() => void load(), 2000);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!hasPendingRuns) return;
+    let alive = true;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refresh().catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : "Verbindung fehlgeschlagen");
+      });
+    }, 2000);
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [refresh]);
+  }, [hasPendingRuns, refresh]);
 
   const pollTelemetry = useCallback(async () => {
     try {
@@ -224,8 +241,18 @@ export default function Home() {
   useEffect(() => {
     void pollTelemetry();
     if (simPaused) return;
-    const intervalMs = Math.max(1000, Math.round(5000 / simSpeed));
-    const timer = setInterval(() => void pollTelemetry(), intervalMs);
+    const intervalMs = Math.max(15000, Math.round(30000 / simSpeed));
+    let ticks = 0;
+    const maxIdleTicks = 10;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      ticks += 1;
+      if (ticks > maxIdleTicks) {
+        clearInterval(timer);
+        return;
+      }
+      void pollTelemetry();
+    }, intervalMs);
     return () => clearInterval(timer);
   }, [pollTelemetry, simPaused, simSpeed]);
 

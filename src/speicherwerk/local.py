@@ -543,7 +543,7 @@ def create_run(
 def list_runs() -> list[dict[str, Any]]:
     with Session(engine) as db:
         return [
-            show_run(r) for r in db.scalars(select(Run).order_by(Run.created_at.desc()).limit(50))
+            show_run(r) for r in db.scalars(select(Run).order_by(Run.created_at.desc()).limit(20))
         ]
 
 

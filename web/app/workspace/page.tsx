@@ -338,7 +338,10 @@ export default function WorkspacePage() {
 
   useEffect(() => {
     if (!base || !hasPendingJobs) return;
-    const timer = setInterval(() => void refresh().catch((e) => setError(e.message)), 2500);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refresh().catch((e) => setError(e.message));
+    }, 2500);
     return () => clearInterval(timer);
   }, [base, hasPendingJobs, refresh]);
 
